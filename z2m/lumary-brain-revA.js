@@ -138,6 +138,7 @@ export default {
     model: 'LumaryBrainRevA',
     vendor: 'Lumary',
     description: 'ESP32-H2 Zigbee controller for Lumary 6" RGBAI recessed light',
+    icon: 'device_icons/lumary-brain-revA.png',
     // Two endpoints, two Home Assistant light entities under one device. The
     // downlight keeps endpoint 1 so existing switch bindings land on the main
     // light; the ring is the new endpoint 2.
