@@ -247,6 +247,13 @@ def check_board(rep):
     u1_vias = [v for v in vias if u1_reg[0] <= v[0] <= u1_reg[2] and u1_reg[1] <= v[1] <= u1_reg[3]]
     rep.check(len(u1_vias) >= 4, "U1 pad 49 thermal vias = %d (need >= 4)" % len(u1_vias))
 
+    for ref in ("SW1", "SW2"):
+        sw = fps.get(ref)
+        rep.check(sw is not None and sw[1] == "Button_Switch_SMD:Panasonic_EVQPUL_EVQPUC",
+                  "%s footprint = %s (expect Panasonic_EVQPUL_EVQPUC)" % (ref, sw[1] if sw else None))
+        npth = [p for p in kids(sw, "pad") if p[2] == "np_thru_hole"] if sw else []
+        rep.check(len(npth) == 2, "%s NPTH boss holes = %d (expect 2)" % (ref, len(npth)))
+
 
 def literal(src, name):
     i = src.index(name + " = {")
@@ -275,6 +282,9 @@ def check_script(rep):
     for ref in ("R3", "R4"):
         rep.check(comps[ref][2] == "10k",
                   "build_board.py COMPONENTS['%s'] value = %s (expect 10k)" % (ref, comps[ref][2]))
+    for ref in ("SW1", "SW2"):
+        rep.check(comps[ref][1] == "Panasonic_EVQPUL_EVQPUC",
+                  "build_board.py COMPONENTS['%s'] fp = %s (expect Panasonic_EVQPUL_EVQPUC)" % (ref, comps[ref][1]))
 
 
 def check_docs(rep):
