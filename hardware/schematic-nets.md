@@ -139,11 +139,11 @@ output → series R → CN1 data; /OE tied active. **PASS.**
 | Q1 (N-FET) Gate (pin1) | `CW_GATE` |
 | Q1 Source (pin2) | `GND` |
 | Q1 Drain (pin3) | `CW_RET` |
-| R3 (100 k) | `CW_GATE` ↔ `GND` (pulldown, hold off at boot) |
+| R3 (10 k) | `CW_GATE` ↔ `GND` (pulldown, hold off at boot) |
 | Q2 (N-FET) Gate (pin1) | `WW_GATE` |
 | Q2 Source (pin2) | `GND` |
 | Q2 Drain (pin3) | `WW_RET` |
-| R4 (100 k) | `WW_GATE` ↔ `GND` (pulldown) |
+| R4 (10 k) | `WW_GATE` ↔ `GND` (pulldown) |
 | C1 (10 µF / 50 V) | `+36V` ↔ `GND` (inrush bulk) |
 | J2 (CN1) V+ | `+36V` |
 | J2 (CN1) CW- | `CW_RET` |
