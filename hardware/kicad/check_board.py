@@ -11,6 +11,8 @@ docs (BOM + footprint table agree with it). Exit status is 1 if anything failed.
 """
 import argparse
 import ast
+import csv
+import math
 import os
 import re
 import sys
@@ -93,11 +95,29 @@ def first(node, tag):
     return k[0] if k else None
 
 
-def fp_ref(fp):
+def fp_prop(fp, name):
     for p in kids(fp, "property"):
-        if len(p) > 2 and p[1] == "Reference":
+        if len(p) > 2 and p[1] == name:
             return p[2]
     return None
+
+
+def fp_ref(fp):
+    return fp_prop(fp, "Reference")
+
+
+def pad_bbox(fp, pad):
+    fa, pa, ps = first(fp, "at"), first(pad, "at"), first(pad, "size")
+    assert fa and pa and ps
+    fx, fy, frot = float(fa[1]), float(fa[2]), float(fa[3]) if len(fa) > 3 else 0.0
+    lx, ly = float(pa[1]), float(pa[2])
+    rad = math.radians(frot)
+    cx = fx + lx * math.cos(rad) + ly * math.sin(rad)
+    cy = fy - lx * math.sin(rad) + ly * math.cos(rad)
+    pw, ph = float(ps[1]), float(ps[2])
+    if round(frot) % 180 == 90:
+        pw, ph = ph, pw
+    return (cx - pw / 2, cy - ph / 2, cx + pw / 2, cy + ph / 2)
 
 
 class Report:
@@ -202,6 +222,31 @@ def check_board(rep):
               "copper layers = %d %s (expect %d)"
               % (len(cu_layers), [l[1] for l in cu_layers], EXPECT["copper_layers"]))
 
+    # Rev C invariants
+    for ref in ("R3", "R4"):
+        val = fp_prop(fps[ref], "Value") if ref in fps else None
+        rep.check(val == "10k", "%s value = %s (expect 10k)" % (ref, val))
+
+    rev_texts = [t[1] for t in kids(board, "gr_text")
+                 if (first(t, "layer") or ["", ""])[1] == "B.SilkS"]
+    rep.check(any("Lumary Brain rev C" in t for t in rev_texts),
+              "B.SilkS contains 'Lumary Brain rev C' (found %s)" % rev_texts)
+
+    fids = [f for f in kids(board, "footprint")
+            if "fiducial" in f[1].lower() and (first(f, "layer") or ["", ""])[1] == "F.Cu"]
+    rep.check(len(fids) >= 3, "F.Cu fiducials = %d (need >= 3)" % len(fids))
+
+    vias = [(float(a[1]), float(a[2])) for v in kids(board, "via") for a in [first(v, "at")] if a]
+    q1_p2 = [pad_bbox(fps["Q1"], p) for p in kids(fps["Q1"], "pad") if p[1] == "2"]
+    q1_hits = [v for v in vias if any(b[0] <= v[0] <= b[2] and b[1] <= v[1] <= b[3] for b in q1_p2)]
+    rep.check(len(q1_hits) == 0, "Q1 pad 2 vias = %d (expect 0)" % len(q1_hits))
+
+    u1_boxes = [pad_bbox(fps["U1"], p) for p in kids(fps["U1"], "pad") if p[1] == "49"]
+    u1_reg = (min(b[0] for b in u1_boxes), min(b[1] for b in u1_boxes),
+              max(b[2] for b in u1_boxes), max(b[3] for b in u1_boxes))
+    u1_vias = [v for v in vias if u1_reg[0] <= v[0] <= u1_reg[2] and u1_reg[1] <= v[1] <= u1_reg[3]]
+    rep.check(len(u1_vias) >= 4, "U1 pad 49 thermal vias = %d (need >= 4)" % len(u1_vias))
+
 
 def literal(src, name):
     i = src.index(name + " = {")
@@ -227,6 +272,9 @@ def check_script(rep):
         g, exp = tuple(pos[ref]), EXPECT[key]
         rep.check(all(abs(a - b) < TOL for a, b in zip(g, exp)),
                   "build_board.py POS['%s'] = %s (expect %s)" % (ref, g, exp))
+    for ref in ("R3", "R4"):
+        rep.check(comps[ref][2] == "10k",
+                  "build_board.py COMPONENTS['%s'] value = %s (expect 10k)" % (ref, comps[ref][2]))
 
 
 def check_docs(rep):
@@ -236,6 +284,28 @@ def check_docs(rep):
             if l.startswith("J2,")]
     rep.check(bool(rows) and EXPECT["j2_bom_keyword"] in rows[0],
               "bom.csv J2 row mentions %s" % EXPECT["j2_bom_keyword"])
+
+    # Rev C BOM & CPL invariants
+    bom_map = {}
+    with open(os.path.join(HERE, "bom-jlc.csv"), encoding="utf-8", newline="") as f:
+        for row in csv.DictReader(f):
+            for d in [x.strip() for x in row["Designator"].split(",") if x.strip()]:
+                bom_map[d] = row["LCSC Part #"].strip()
+    for ref, exp_lcsc in (("R3", "C60489"), ("R4", "C60489"), ("R6", "C60489"), ("R9", "C25741")):
+        rep.check(bom_map.get(ref) == exp_lcsc,
+                  "bom-jlc.csv %s -> %s (expect %s)" % (ref, bom_map.get(ref), exp_lcsc))
+
+    cpl_rows = {}
+    with open(os.path.join(HERE, "cpl.csv"), encoding="utf-8", newline="") as f:
+        for row in csv.DictReader(f):
+            cpl_rows[row["Designator"].strip()] = float(row["Rotation"])
+    j2_rot = cpl_rows.get("J2")
+    rep.check(j2_rot is not None and abs((j2_rot % 360) - 90.0) < 0.1,
+              "cpl.csv J2 rotation = %s (expect 90.0)" % j2_rot)
+    bom_only = sorted(set(bom_map) - set(cpl_rows))
+    cpl_only = sorted(set(cpl_rows) - set(bom_map))
+    rep.check(not bom_only and not cpl_only,
+              "bom-jlc.csv <-> cpl.csv 1:1 parity (bom_only=%s, cpl_only=%s)" % (bom_only, cpl_only))
 
 
 def main():
