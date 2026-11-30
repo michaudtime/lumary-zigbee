@@ -906,4 +906,4 @@ First checks on arrival, before the bench checklist:
    per side).
 
 
-Out of scope for this plan, from spec §4: bring the first rev B board up on the bench against a real harness with **no pigtail**, and re-run the bench checklist in `docs/superpowers/plans/2026-08-18-bench-verification.md`.
+**Closed out 2026-11-30:** First rev B board passed bench verification on 2026-11-25 (`docs/superpowers/plans/2026-11-25-rev-b-bench.md`) after re-pinning the harness for the 180 deg J2 assembly flip (tracked for rev C in `docs/rev-c-fixes.md`). All rev B boards are now installed in ceilings, bound to Inovelli switches, and running the same OTA firmware as the rev A fleet (2.1.2).

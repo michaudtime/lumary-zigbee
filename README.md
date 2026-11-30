@@ -10,7 +10,7 @@ Replaces the Tuya WiFi controller inside a **Lumary 6" RGBAI recessed light** wi
 
 | Component | Part |
 |---|---|
-| Controller | **lumary-brain rev A** — custom ESP32-H2-MINI-1 board, drop-in for the stock `KOK-AH-A172C` (see `hardware/`). **Rev B** (stock-harness JST ZH connector, 2-layer, ESP32-H2-MINI-1-H4S) ordered 2026-11-13 — see `docs/superpowers/plans/2026-09-21-rev-b-connector.md` |
+| Controller | **lumary-brain rev A & rev B** — custom ESP32-H2-MINI-1 board, drop-in for the stock `KOK-AH-A172C` (see `hardware/`). Rev B (JST ZH connector, 2-layer, ESP32-H2-MINI-1-H4S) is built, bench-verified, and deployed alongside rev A; see `docs/superpowers/plans/2026-11-25-rev-b-bench.md` and `docs/rev-c-fixes.md` |
 | Target light | [Lumary Smart RGBAI Recessed Light 6"](https://www.lumarysmart.com/products/lumary-smart-recessed-light-with-gradient-auxiliary-light) |
 | Switch | [Inovelli Blue Series 2-1 Zigbee](https://inovelli.com/products/zigbee-matter-blue-series-smart-2-1-on-off-dimmer-switch) |
 
@@ -39,10 +39,8 @@ The external `L-SD8E1` driver supplies **36.63 V constant-current** (inner white
 > the ring entity to be missing entirely, or present but unresponsive, until the re-interview is
 > done. Newly paired fixtures just work.
 >
-> It is also no longer easy to check: both fixtures in service have already crossed this descriptor
-> change, and a fixture that has crossed it cannot show you the before. Settling it would mean
-> deliberately pairing a board on pre-2.0.0 firmware and upgrading it while watching -- worth doing
-> when the remaining rev A boards are brought up, or this hedge should simply stay as written.
+> All installed rev A and rev B fixtures are now on current 2.x firmware via OTA, so this note
+> remains as a precaution only if a pre-2.0.0 fixture is ever upgraded later.
 
 ### Wiring (rev A board)
 
@@ -423,14 +421,12 @@ node z2m/test/converter.test.mjs
 - [x] Task 7: Zigbee color + effect selection
 - [x] Task 8: Zigbee OTA
 - [ ] Task 9: BLE OTA fallback -- won't do (decided 2026-08-19); see "OTA Updates" above
-- [ ] Task 10: Integration + validation -- bench-verified end to end
-      (`docs/superpowers/plans/2026-08-18-bench-verification.md`, §§1-9), and **signed off from an
-      installed ceiling location 2026-09-19**: binding to the Inovelli confirmed from the loft at
-      LQI 126-138, and a real over-the-air update completed from there (Task 6.4 in
-      `docs/superpowers/plans/2026-08-01-brain-replacement-board.md`). Still open: the
-      already-paired-fixture upgrade path -- see the note under "Two entities" above, which now
-      needs a fixture deliberately left on pre-2.0.0 firmware to observe at all
-      (RSSI, thermals, a real OTA from there)
+- [x] Task 10: Integration + validation -- bench-verified end to end (rev A in
+      `docs/superpowers/plans/2026-08-18-bench-verification.md`, rev B in
+      `docs/superpowers/plans/2026-11-25-rev-b-bench.md`). **Fleet deployed 2026-11-30**: all
+      rev A and rev B boards are installed in ceilings, bound to Inovelli switches, working
+      properly, and running the same firmware (2.1.2) via Zigbee OTA. Next-rev hardware notes live
+      in `docs/rev-c-fixes.md`.
 
 ## License
 
