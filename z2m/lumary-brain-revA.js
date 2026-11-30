@@ -170,6 +170,9 @@ export default {
             if (payload.object_id?.endsWith('_downlight')) {
                 delete payload.effect;
                 delete payload.effect_list;
+                payload.icon = 'mdi:light-recessed';
+            } else if (payload.object_id?.endsWith('_ring') && !payload.object_id?.endsWith('_effect_ring')) {
+                payload.icon = 'mdi:circle-outline';
             }
         },
     },

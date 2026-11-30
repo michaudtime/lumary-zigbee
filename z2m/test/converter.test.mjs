@@ -129,6 +129,16 @@ await test('...but leaves the ring, which actually has the cluster, alone', () =
     def.meta.overrideHaDiscoveryPayload(payload);
     assert.equal(payload.effect, true);
     assert.deepEqual(payload.effect_list, ['none', 'chase']);
+    assert.equal(payload.icon, 'mdi:circle-outline');
+});
+
+await test('overrideHaDiscoveryPayload sets recessed/ring icons without clobbering effect_ring', () => {
+    const downlight = {object_id: 'overhead_light_test_downlight'};
+    def.meta.overrideHaDiscoveryPayload(downlight);
+    assert.equal(downlight.icon, 'mdi:light-recessed');
+    const effectSelect = {object_id: 'overhead_light_test_effect_ring', icon: 'mdi:palette'};
+    def.meta.overrideHaDiscoveryPayload(effectSelect);
+    assert.equal(effectSelect.icon, 'mdi:palette');
 });
 
 // ── identify ──────────────────────────────────────────────────────────────
