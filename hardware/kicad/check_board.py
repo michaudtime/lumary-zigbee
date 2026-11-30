@@ -316,6 +316,8 @@ def check_docs(rep):
     cpl_only = sorted(set(cpl_rows) - set(bom_map))
     rep.check(not bom_only and not cpl_only,
               "bom-jlc.csv <-> cpl.csv 1:1 parity (bom_only=%s, cpl_only=%s)" % (bom_only, cpl_only))
+    rep.check("J1" not in bom_map and "J1" not in cpl_rows,
+              "J1 excluded from JLC PCBA BOM/CPL (through-hole, hand-soldered)")
 
 
 def main():

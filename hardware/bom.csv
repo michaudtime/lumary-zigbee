@@ -9,7 +9,7 @@ Q3,1,AO3401A (P-MOSFET rev-polarity),SOT-23,C15127,CONFIRMED,Reverse-polarity bl
 D1,1,B5819W Schottky (4V7 diode-OR),SOD-123,C8598,CONFIRMED,+4V7 -> LDO_IN
 D2,1,B5819W Schottky (USB diode-OR),SOD-123,C8598,CONFIRMED,USB VBUS -> LDO_IN (bench flash)
 D3,1,SMAJ5.0A TVS,SMA,C113952,CONFIRMED,Transient clamp on +4V7 input
-J1,1,JST-PH 2.0mm 3-pin (power-in),B3B-PH-K-S TH,C157929,CONFIRMED,GND/36V/4V7 in; polarized; parallel solder pads on same nets
+J1,1,JST-PH 2.0mm 3-pin (power-in),B3B-PH-K-S TH,C157929,CONFIRMED,GND/36V/4V7 in; polarized; parallel solder pads on same nets; DNP at JLC (hand-soldered to keep Economic PCBA)
 J2,1,ZH 1.5mm 7-pos side entry (CN1 out),S7B-ZR-SM4A-TF 1.5mm 7P SMD,C5118704,CONFIRMED,To LED module; 6 populated per P0.3 pinout; JLC-assembled from rev B (genuine JST; Extended part)
 J3,1,TYPE-C-31-M-12 (USB-C),USB-C 16P SMD,C165948,CONFIRMED,Native USB + bench 5V
 SW1,1,Tact switch (BOOT/IO9),SMD 2-pin,C79174,CONFIRMED,"Bench download-mode; rev B: EVQPUC02K replaces out-of-stock EVQPUA02K C128539 (same family, 2.2N)"
