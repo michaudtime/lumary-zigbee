@@ -414,10 +414,13 @@ drives all three dice at brightness 200 — with no flicker or sag from the driv
 Still untested: **NVS scene storage**. The demo mode uses `kDefaultParams` directly and bypasses
 `scene_store` entirely, so saving and recalling scenes over Zigbee has never been exercised.
 
-### Task 6.4: In-fixture drop-in test — [USER] — STILL OPEN, unblocked 2026-08-18
+### Task 6.4: In-fixture drop-in test — [USER] — **PASS 2026-09-19, rev A signed off**
 
-- [ ] **Step 1:** Unplug the stock board, plug in the new board using the existing harnesses (no rewiring). Power the real driver. Expected: light works, both rings function.
-- [ ] **Step 2: Verify** RF range / Zigbee binding to the Inovelli switch and a Zigbee OTA test succeed from the installed location. PASS/FAIL → sign off rev A.
+- [x] **Step 1:** Unplug the stock board, plug in the new board using the existing harnesses (no rewiring). Power the real driver. Expected: light works, both rings function. — **PASS.** Installed in the loft ceiling 2026-09-15; both light sources confirmed working in the fixture 2026-09-19.
+- [x] **Step 2: Verify** RF range / Zigbee binding to the Inovelli switch and a Zigbee OTA test succeed from the installed location. PASS/FAIL → sign off rev A. — **PASS.** Binding to the Inovelli confirmed from the installed location 2026-09-19. LQI 126-138 throughout. The OTA leg took four days and drove the 2.1.0 recovery work: a real update completed from the ceiling 2026-09-19 11:46 (2.0.1 -> 2.1.0), on a scheduled retry that needed nobody. See section 11 of [`2026-08-18-bench-verification.md`](2026-08-18-bench-verification.md) and [`docs/research/ota-throughput.md`](../../research/ota-throughput.md).
+
+**Rev A is signed off for the remaining four boards**, with the two Task 6.3 caveats below still
+owed (neither blocks installation: one is a margin check, the other a measurement never taken).
 
 > **This task was silently blocked until 2026-08-18, and the block was invisible from the bench.**
 > `setup()` opened with an unbounded `while (!Serial) delay(10)`. The build sets
@@ -437,14 +440,82 @@ Still untested: **NVS scene storage**. The demo mode uses `kDefaultParams` direc
 
 Two caveats carried from Task 6.3, both still open:
 
-- [ ] **Re-check thermals in the sealed can.** 6.3's numbers (Q2 at 37 °C, U2 at 40 °C) were open-air
+- [x] **Re-check thermals in the sealed can.** 6.3's numbers (Q2 at 37 °C, U2 at 40 °C) were open-air
       bench at 23 °C ambient. The deltas should hold; the absolute temperatures will not.
+      **Closed 2026-09-19 by observation:** the loft fixture has run sealed in the ceiling since
+      2026-09-15 with no thermal trouble. Nothing was metered, so there are still no in-can numbers.
 - [ ] **Meter the leg current in series.** Never actually measured — P0.5's `I_set` is still taken on
       trust from the driver's CC rating.
 
 Step 2's OTA leg also settles a design risk carried from the two-endpoint split: one OTA client is
 registered on endpoint 1 while two endpoints now exist, and the Arduino library's OTA support was
 written against single-endpoint examples.
+
+> **The OTA path is now wired end to end and offering an update, verified 2026-08-18.** It had never
+> been runnable before: the firmware registered a client and queried on every join, but the converter
+> declared no `ota` property, so Z2M had nothing to answer with. Three separate things had to be true,
+> and each failed differently — no `update` entity at all (converter), `No image currently available`
+> (no index), and up-to-date-forever (Z2M caching the previous check). All three are documented in
+> README "OTA Updates".
+>
+> **A full Zigbee OTA completed successfully at the bench, 2026-08-18.** 1.0.0 -> 2.0.0, 839,694
+> bytes, `installed_version` now `33554432`, and both light entities came back correctly shaped
+> after the forced post-update re-interview. This is the first OTA this project has ever performed.
+>
+> **Design risk 2 is settled for the transfer itself**: one OTA client registered on endpoint 1
+> while two endpoints exist works, and the Arduino library's single-endpoint-example OTA support
+> handles the two-endpoint arrangement. What remains for step 2 is the same transfer *from the
+> installed location*, which is an RF question rather than a protocol one — watch for progress
+> stalling at a fixed percentage rather than failing outright.
+>
+> Still do the in-ceiling OTA knowing there is no recovery path: the BLE fallback the README used to
+> promise was never implemented, so a failed in-ceiling update means pulling the can.
+>
+> **BLE OTA is now a firm won't-do, not just an unimplemented gap -- decided 2026-08-19.** The two
+> mitigations that exist instead: `esp_task_wdt_*` is now actually armed in `main.cpp` (the
+> `WDT_TIMEOUT_MS` constant had sat unused since Task 1's scaffold), so a hang reboots the fixture
+> rather than sitting there forever, and OTA itself is now proven end to end at the bench. Neither
+> replaces physical USB access as the real recovery path; a fixture that can't be reached by Zigbee
+> OTA still needs the can pulled. Boot-verified clean at the bench; not yet verified to actually
+> recover from a real hang -- that would mean deliberately hanging an installed fixture, which hasn't
+> been done.
+>
+> **Also fixed 2026-08-19, same hardening pass: `scene_store_load()` could return an uninitialized
+> value.** Only the `type` key's NVS read was checked; `hue`/`sat`/`bri`/`spd` were read into locals
+> with no status check. `scene_store_save()` writes its five keys one at a time before a single
+> commit, so a power loss mid-save -- exactly the kind of event a mains-powered ceiling fixture sees
+> -- could leave some keys present and others missing, and a later load would copy an indeterminate
+> stack value into the returned `EffectParams`. Every read is now checked, with the same
+> default-params fallback `type` already had. Neither this nor the watchdog fix is covered by the
+> host test suite -- both live in the ESP-IDF-dependent layer the native tests can't reach.
+>
+> **Resolved, and it is a Home Assistant display issue only.** After the update HA's device registry
+> kept reporting `sw_version: 1.0.0`, and a manual re-interview did not clear it -- which raised the
+> real possibility that the image had transferred without being booted. Zigbee2MQTT's own interview
+> data says otherwise:
+>
+> ```
+> ieee: 0x744dbdfffe6b575f   swBuildId: 2.0.0   dateCode: 20260818
+> ```
+>
+> The device is running 2.0.0. Z2M holds the correct values; only HA's device registry is stale,
+> because it did not apply the republished discovery config. An MQTT integration reload or a Z2M
+> restart clears it.
+>
+> **The date code is what settled this**, and it is worth keeping the habit: the previous image
+> carried `20260817` and this one `20260818`, so the two builds are distinguishable from the air
+> even though they are otherwise functionally identical -- the OTA changed only the version block.
+> Without a moving date code there would have been no way to tell a booted new image from an unbooted
+> one. `src/version.h` bumps both together, as one unit, which is exactly why that worked.
+>
+> Note also that `installed_version` in HA is not independent evidence: it reflects what Z2M recorded
+> installing, taken from the image metadata, not a fresh read from the device. `swBuildId` and
+> `dateCode` in the herdsman database are the real reads.
+>
+> **Also observed:** a `select.overhead_light_test_effect_ring` entity appeared alongside the
+> effect's presence in both lights' `effect_list`. Z2M creates a `select` for the enum expose *and*
+> unions it into the light entities. Harmless duplication, and it means the effect is reachable three
+> ways. Worth folding into the item 9 effect-dropdown wart rather than treating separately.
 
 Everything else in the bench checklist (`2026-08-18-bench-verification.md`) passed on 2026-08-18 —
 sections 1–9 — so this task is the only remaining gate on signing off rev A.
@@ -454,5 +525,5 @@ sections 1–9 — so this task is the only remaining gate on signing off rev A.
 ## Self-review notes
 
 - **Spec coverage:** §3 measured facts → Phase 0; §4.1 power → 1.1/2.1; §4.2 white → 0.4/1.2/2.4/6.3; §4.3 ring → 0.3/2.3/6.2; §4.4 MCU/USB → 2.2/6.1; §4.5 field control → firmware (tracked, see below); §5 Phase 0 → Phase 0; §6 BOM → 1.3; §7 firmware → Phase 5; §8 validation → Phase 6; §9 workflow → Phases 2–4.
-- **Deferred (not in this plan):** the firmware power-cycle reset / BLE-OTA-trigger rework (spec §4.5) is a separate firmware effort — flag for its own brainstorm/plan after the board is proven.
+- **Won't do, decided 2026-08-19 (was: deferred):** the firmware power-cycle reset / BLE-OTA-trigger rework (spec §4.5). Zigbee OTA is proven end to end at the bench and `esp_task_wdt_*` is now actually armed, so a hang reboots rather than hanging forever; BLE OTA would only help the narrower case of Zigbee OTA itself being unreachable, and isn't being built for that. See Task 6.4's note.
 - **Dependency variables** (`I_set`, `Vf_total`, headroom, connector pitch, pixel count) are all defined by explicit Phase 0 tasks and consumed by name downstream.

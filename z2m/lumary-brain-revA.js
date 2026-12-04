@@ -138,11 +138,44 @@ export default {
     model: 'LumaryBrainRevA',
     vendor: 'Lumary',
     description: 'ESP32-H2 Zigbee controller for Lumary 6" RGBAI recessed light',
+    icon: 'device_icons/lumary-brain-revA.png',
     // Two endpoints, two Home Assistant light entities under one device. The
     // downlight keeps endpoint 1 so existing switch bindings land on the main
     // light; the ring is the new endpoint 2.
     endpoint: (device) => ({downlight: 1, ring: 2, default: 1}),
-    meta: {multiEndpoint: true},
+    meta: {
+        multiEndpoint: true,
+        // Z2M's HA discovery (lib/extension/homeassistant.ts, the `case "light"` block)
+        // builds each light's effect_list from every enum expose named `effect`
+        // anywhere on the DEVICE, not just the ones scoped to that light's own
+        // endpoint -- `allExposes.filter(isEnumExpose).filter((e) => e.name ===
+        // 'effect')`, with no endpoint filter at all. So `effect: false` on the
+        // downlight's m.light() call above (which only stops light() contributing
+        // its OWN effect expose) does nothing to stop the ring's `effect` expose
+        // from being unioned into the downlight's card too.
+        //
+        // This is the hook Z2M offers for exactly that case: it runs once per
+        // light's discovery payload, after Z2M has already built effect/effect_list
+        // onto it. `payload.object_id` is NOT the fixed `light_${endpointName}`
+        // internal config id -- a few lines before this call, Z2M rewrites it to
+        // `<device friendly name, lowercased, spaces->underscores>_<suffix>` (see
+        // homeassistant.ts: `payload.object_id = devicePayload.name...` then
+        // appends `config.object_id`'s suffix after its first underscore). So it
+        // varies per device/friendly-name and can only be matched by suffix, not
+        // by the exact string `light_downlight` -- that was this fix's first,
+        // wrong attempt: it silently matched nothing and shipped a no-op, caught
+        // only by checking live against a real device rather than the stub suite.
+        // Verified against Z2M 2.13.0's homeassistant.ts.
+        overrideHaDiscoveryPayload: (payload) => {
+            if (payload.object_id?.endsWith('_downlight')) {
+                delete payload.effect;
+                delete payload.effect_list;
+                payload.icon = 'mdi:light-recessed';
+            } else if (payload.object_id?.endsWith('_ring') && !payload.object_id?.endsWith('_effect_ring')) {
+                payload.icon = 'mdi:circle-outline';
+            }
+        },
+    },
     extend: [
         // `effect: false` because light() otherwise exposes the standard
         // Identify trigger-effects (blink, breathe, okay, ...) and wires them to
@@ -209,6 +242,22 @@ export default {
     fromZigbee: [fzEffect],
     toZigbee: [tzEffect, tzColorClearsEffect],
     onEvent,
+    // Zigbee OTA. This is a definition PROPERTY, not a modern extend -- there is
+    // no `m.ota()` in zigbee-herdsman-converters, and calling one makes Z2M
+    // reject the whole file as invalid. `ota` is declared on the definition
+    // (see Definition.ota in zigbee-herdsman-converters/lib/types) and is
+    // additionally accepted as an option by light() and onOff().
+    //
+    // Device-scoped rather than endpoint-scoped, which matches the firmware:
+    // one OTA client, registered on endpoint 1 by `addOTAClient` in
+    // src/zigbee_light.cpp, because the spec allows one per device. Without
+    // this the device queries for an image on every join and Z2M has nothing to
+    // answer with -- no `update` entity, no image served, and the firmware side
+    // looking perfectly healthy throughout.
+    //
+    // Z2M matches images on manufacturer code + image type (both from
+    // src/config.h) and only offers versions above the running ZB_FW_VERSION.
+    ota: true,
     exposes: [
         e
             .enum('effect', ea.ALL, Object.keys(EFFECTS))

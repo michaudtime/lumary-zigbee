@@ -102,6 +102,45 @@ await test('the endpoint map names both endpoints, with a default', () => {
     assert.equal(def.meta.multiEndpoint, true);
 });
 
+// ── the downlight's card must not inherit the ring's effect list ──────────
+// Z2M's HA discovery unions every `effect`-named expose device-wide into each
+// light's effect_list with no endpoint filter (lib/extension/homeassistant.ts,
+// `case "light"`), so `effect: false` on the downlight's m.light() call above
+// does not stop this by itself. meta.overrideHaDiscoveryPayload is the hook
+// Z2M runs afterwards, once per light's discovery payload.
+//
+// `payload.object_id` at that point is NOT the fixed `light_downlight` /
+// `light_ring` internal config id -- Z2M rewrites it to
+// `<device friendly name>_<suffix>` first (homeassistant.ts), so it varies per
+// device. Real values from the bench fixture "Overhead light test" below;
+// matching on the exact string `light_downlight` was this fix's first, wrong
+// attempt, and it shipped as a silent no-op until checked against a real
+// device rather than a synthetic payload.
+
+await test('overrideHaDiscoveryPayload strips effect/effect_list from the downlight', () => {
+    const payload = {object_id: 'overhead_light_test_downlight', effect: true, effect_list: ['none', 'chase']};
+    def.meta.overrideHaDiscoveryPayload(payload);
+    assert.equal(payload.effect, undefined);
+    assert.equal(payload.effect_list, undefined);
+});
+
+await test('...but leaves the ring, which actually has the cluster, alone', () => {
+    const payload = {object_id: 'overhead_light_test_ring', effect: true, effect_list: ['none', 'chase']};
+    def.meta.overrideHaDiscoveryPayload(payload);
+    assert.equal(payload.effect, true);
+    assert.deepEqual(payload.effect_list, ['none', 'chase']);
+    assert.equal(payload.icon, 'mdi:circle-outline');
+});
+
+await test('overrideHaDiscoveryPayload sets recessed/ring icons without clobbering effect_ring', () => {
+    const downlight = {object_id: 'overhead_light_test_downlight'};
+    def.meta.overrideHaDiscoveryPayload(downlight);
+    assert.equal(downlight.icon, 'mdi:light-recessed');
+    const effectSelect = {object_id: 'overhead_light_test_effect_ring', icon: 'mdi:palette'};
+    def.meta.overrideHaDiscoveryPayload(effectSelect);
+    assert.equal(effectSelect.icon, 'mdi:palette');
+});
+
 // ── identify ──────────────────────────────────────────────────────────────
 // The commissioning button. Verified against zigbee-herdsman-converters
 // 26.90.0: m.identify() exposes an enum named `identify`, not `effect`, so it
@@ -110,6 +149,34 @@ await test('the endpoint map names both endpoints, with a default', () => {
 
 await test('the converter asks for identify', () => {
     assert.ok(calls.find((c) => c.fn === 'identify'), 'm.identify() was never called');
+});
+
+// ── OTA ───────────────────────────────────────────────────────────────────────
+// The firmware registers an OTA client on endpoint 1 and queries for an image
+// on first join (`addOTAClient` / `requestOTAUpdate` in src/zigbee_light.cpp).
+// Without `ota` declared here the device asks and Z2M has nothing to answer
+// with, so the whole OTA path is dead from the coordinator side while looking
+// healthy from the firmware side -- the state this repo was in until 2026-08-18.
+//
+// LIMIT OF THIS TEST: the suite runs against local stubs, so it can confirm the
+// definition's SHAPE but never that zigbee-herdsman-converters actually accepts
+// it. Adding a stub for an API and then asserting the stub was called proves
+// only that the stub exists -- which is how `m.ota()` shipped and was rejected
+// by Z2M at load time. Anything touching the ZHC surface needs a real Z2M load.
+
+await test('the converter declares OTA support', () => {
+    assert.equal(def.ota, true, 'definition is missing `ota: true`');
+});
+
+await test('OTA is a definition property, not an extend', () => {
+    // Regression guard for a real failure: `m.ota()` was written here first and
+    // Z2M marked the whole converter invalid, because zigbee-herdsman-converters
+    // has no such export -- `ota` is declared on the definition, and accepted as
+    // an option by light() and onOff(), but never as a standalone extend.
+    assert.ok(
+        !(def.extend ?? []).some((entry) => entry?.kind === 'ota'),
+        'OTA must not be registered as a modern extend',
+    );
 });
 
 await test('identify does not contribute a second `effect` expose', () => {

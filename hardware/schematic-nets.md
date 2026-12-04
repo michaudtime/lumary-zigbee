@@ -139,11 +139,11 @@ output → series R → CN1 data; /OE tied active. **PASS.**
 | Q1 (N-FET) Gate (pin1) | `CW_GATE` |
 | Q1 Source (pin2) | `GND` |
 | Q1 Drain (pin3) | `CW_RET` |
-| R3 (100 k) | `CW_GATE` ↔ `GND` (pulldown, hold off at boot) |
+| R3 (10 k) | `CW_GATE` ↔ `GND` (pulldown, hold off at boot) |
 | Q2 (N-FET) Gate (pin1) | `WW_GATE` |
 | Q2 Source (pin2) | `GND` |
 | Q2 Drain (pin3) | `WW_RET` |
-| R4 (100 k) | `WW_GATE` ↔ `GND` (pulldown) |
+| R4 (10 k) | `WW_GATE` ↔ `GND` (pulldown) |
 | C1 (10 µF / 50 V) | `+36V` ↔ `GND` (inrush bulk) |
 | J2 (CN1) V+ | `+36V` |
 | J2 (CN1) CW- | `CW_RET` |
@@ -156,7 +156,7 @@ returns; `+36V` = J1 + C1 + CN1.V+ only; MOSFET Vds sees ≤35.8 V (needs ≥60 
 
 ## Task 2.5 — CN1 (J2) full mapping + master check
 
-**J2 = PicoBlade 7-pos (6 populated, pin 7 = NC):**
+**J2 = JST ZH 1.5mm 7-pos side entry (6 populated, pin 7 = NC):**
 
 | J2 pin | Label | Net |
 |---|---|---|
@@ -168,7 +168,27 @@ returns; `+36V` = J1 + C1 + CN1.V+ only; MOSFET Vds sees ≤35.8 V (needs ≥60 
 | 6 | DIM | `RING_DATA` |
 | 7 | (empty) | NC |
 
-*(Physical 1–7 order to be aligned to the housing per P0.6 scan before layout.)*
+**Physical 1–7 order, rev B as built (authoritative — board-local, post-shrink frame):**
+
+| Pad | Net | Board-local x | Board-local y |
+|---|---|---|---|
+| 1 | `+36V` | 54.500 | 19.650 (bottom-most) |
+| 2 | `CW_RET` | 54.500 | 18.150 |
+| 3 | `WW_RET` | 54.500 | 16.650 |
+| 4 | `+4V7` | 54.500 | 15.150 (centre pad — orientation-independent) |
+| 5 | `GND` | 54.500 | 13.650 |
+| 6 | `RING_DATA` | 54.500 | 12.150 |
+| 7 | NC | 54.500 | 10.650 (top-most) |
+
+Pitch 1.500 mm, pad 1 → pad 7 span 9.000 mm. The two MP mounting tabs sit at x = 58.200, y = 21.600
+and y = 8.700. The harness's empty position lands on pad 7, at the top.
+
+**Orientation provenance (rev A, pre-shrink frame — not current geometry):** pin 1 was identified as
+the bottom-most pad using rev A's own PicoBlade-pitch layout (board-local x 59.50, pad 1 at y 19.00,
+1.25 mm pitch), confirmed against a photo of the working rev A board — the black `V+` wire sits at
+the bottom end, which is pad 1. The rule carries forward unchanged into rev B: pad 1 is the
+bottom-most pad (largest board-local y), pad 4 is the centre pad and is `+4V7` either way, and the
+harness's blank position lands on pad 7 at the top.
 
 **Master component check** (all `bom.csv` designators placed):
 U1 U2 U3 U4 · Q1 Q2 Q3 · D1 D2 D3 · J1 J2 J3 · SW1 SW2 · C1–C8 · R1–R7 (R7 ×2) · R8 (rev-pol gate). ✅

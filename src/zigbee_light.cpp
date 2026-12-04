@@ -3,15 +3,47 @@
 #include "scene_store.h"
 #include "effect_params.h"
 #include "identify.h"
+#include "ring_command.h"
 #include <Arduino.h>
 #include <string.h>
 #include "Zigbee.h"
+#include "esp_attr.h"
+#include "esp_system.h"
+#include "ota_watch.h"
+#include "ota_snapshot.h"
 
 static FixtureState s_state;
 
 // Written on the Zigbee task, read on the Arduino render task. A single
 // aligned 32-bit word needs no mutex, but the volatile is load-bearing.
 static volatile uint32_t s_identify_until = 0;
+
+// OTA abort recovery -- see ota_watch.h and ota_snapshot.h.
+//
+// __NOINIT_ATTR: not zeroed at startup, so the record survives esp_restart()
+// (and holds garbage after a power loss, which ota_snapshot_valid() rejects).
+// Not RTC_NOINIT_ATTR, which esp_attr.h defines to nothing on targets without
+// RTC memory.
+static __NOINIT_ATTR OtaSnapshot s_ota_snapshot;
+static uint16_t s_prior_recoveries = 0;   // from a restored record, else 0
+static OtaWatch s_ota_watch;
+
+// A recovery restart deferred by the backoff (see ota_recover_delay_ms() in
+// ota_watch.h and item B): set when ota_watch_step() fires but the delay for
+// this recovery number is non-zero, consumed once the delay has elapsed.
+static bool             s_recover_pending  = false;
+static OtaRecoverReason s_recover_reason;
+static uint32_t         s_recover_offset;
+static uint32_t         s_recover_since_ms;
+static uint32_t         s_recover_delay_ms;
+
+static bool s_restored = false;              // this boot restored an OTA snapshot
+// Set and cleared on the Arduino loop task, around the library re-sync below,
+// so our light callbacks ignore the library echoing back values we just gave
+// it. Read by those callbacks both there (the setters' synchronous echo, same
+// task) and on the Zigbee task (a real incoming command) -- which is why this
+// is volatile. A command landing in that millisecond window is dropped.
+static volatile bool s_suppress_light_callbacks = false;
 
 static void apply_effect(uint8_t index);
 static void publish_effect_attr();
@@ -152,16 +184,18 @@ static LumaryDownlight s_down(DOWNLIGHT_ENDPOINT);
 static LumaryRing      s_ring(RING_ENDPOINT);
 
 // The ring endpoint reports state, level and colour together on every change,
-// so the only way to tell a colour command from a plain dim is to compare
-// against the last colour we saw. Without this, nudging the brightness would
-// kick the ring out of whatever scene it was running.
-static uint8_t s_ring_last_r = 255, s_ring_last_g = 255, s_ring_last_b = 255;
+// so a plain dim arrives carrying a colour nobody asked for. ring_command.h
+// tells the two apart -- by the state/level change the library only ever
+// attaches to an On/Off or Level write, never to a colour one. Its header
+// carries the full reasoning, including why comparing colours cannot work.
+static RingSync s_ring_sync;
 
 // ── endpoint 1: the downlight ─────────────────────────────────────────────
 // Colour-temperature capability only, so this is the only light-change
 // callback it needs. No RGB callback, and no rgb_to_cct fallback: the
 // coordinator can only express this endpoint's colour as mireds.
 static void on_downlight_change_temp(bool state, uint8_t level, uint16_t mireds) {
+    if (s_suppress_light_callbacks) return;
     s_state.down.on    = state;
     s_state.down.level = level;
     downlight_set_cct(&s_state.down, mireds);
@@ -178,6 +212,7 @@ static void on_downlight_change_temp(bool state, uint8_t level, uint16_t mireds)
 // CCT slider in Home Assistant. Both shims ignore the colour arguments: this
 // endpoint has no colour dice, so there is nothing there to act on.
 static void on_downlight_change_rgb(bool state, uint8_t /*r*/, uint8_t /*g*/, uint8_t /*b*/, uint8_t level) {
+    if (s_suppress_light_callbacks) return;
     s_state.down.on    = state;
     s_state.down.level = level;
 }
@@ -187,21 +222,17 @@ static void on_downlight_change_rgb(bool state, uint8_t /*r*/, uint8_t /*g*/, ui
 // ZigbeeColorDimmableLight.h). This mode is unreachable in practice, since the
 // downlight never advertises HUE_SATURATION, but it costs nothing to cover.
 static void on_downlight_change_hsv(bool state, uint8_t /*hue*/, uint8_t /*sat*/, uint8_t value) {
+    if (s_suppress_light_callbacks) return;
     s_state.down.on    = state;
     s_state.down.level = value;
 }
 
 // ── endpoint 2: the ring ──────────────────────────────────────────────────
 static void on_ring_change_rgb(bool state, uint8_t r, uint8_t g, uint8_t b, uint8_t level) {
-    s_state.ring.on    = state;
-    s_state.ring.level = level;
-    if (r != s_ring_last_r || g != s_ring_last_g || b != s_ring_last_b) {
-        s_ring_last_r = r;
-        s_ring_last_g = g;
-        s_ring_last_b = b;
-        const LightMode was = s_state.ring.mode;
-        ring_set_color(&s_state.ring, CRGB{r, g, b});   // moves out of scene mode
-        if (was == MODE_SCENE) publish_effect_attr();   // ...so stop naming one
+    if (s_suppress_light_callbacks) return;
+    // Returns true only when the ring left scene mode, so stop naming an effect.
+    if (ring_apply_rgb(&s_state.ring, &s_ring_sync, state, CRGB{r, g, b}, level)) {
+        publish_effect_attr();
     }
 }
 
@@ -211,19 +242,15 @@ static void on_ring_change_rgb(bool state, uint8_t r, uint8_t g, uint8_t b, uint
 // dropped the same way the downlight's were (item 1) unless this is
 // registered. RingState already stores hue/sat directly, so this sets them
 // without round-tripping through RGB the way on_ring_change_rgb has to.
-static uint8_t s_ring_last_hue = 0, s_ring_last_sat = 0;
-
+//
+// Note this path is reachable for a NON-colour command too: a coordinator can
+// write the ColorMode attribute directly, latching the library into HSV with
+// its hue/sat still at the power-up default and no callback of its own -- after
+// which the next On/Off dispatches through here carrying hue 0 / sat 0.
 static void on_ring_change_hsv(bool state, uint8_t hue, uint8_t sat, uint8_t value) {
-    s_state.ring.on    = state;
-    s_state.ring.level = value;
-    if (hue != s_ring_last_hue || sat != s_ring_last_sat) {
-        s_ring_last_hue = hue;
-        s_ring_last_sat = sat;
-        const LightMode was = s_state.ring.mode;
-        s_state.ring.hue  = hue;
-        s_state.ring.sat  = sat;
-        s_state.ring.mode = MODE_COLOR;                 // moves out of scene mode
-        if (was == MODE_SCENE) publish_effect_attr();   // ...so stop naming one
+    if (s_suppress_light_callbacks) return;
+    if (ring_apply_hsv(&s_state.ring, &s_ring_sync, state, hue, sat, value)) {
+        publish_effect_attr();
     }
 }
 
@@ -255,9 +282,66 @@ static void on_custom_command(const esp_zb_zcl_custom_cluster_command_message_t*
     apply_effect(*(uint8_t*)message->data.value);
 }
 
+// Reads the OTA client cluster's ImageUpgradeStatus and FileOffset from
+// endpoint 1, where addOTAClient() put the client. Called on the Arduino loop
+// task, so the stack lock is required. Returns false (skip this sample) if the
+// lock is busy or either attribute is missing.
+static bool read_ota_client(uint8_t* status, uint32_t* offset) {
+    if (!esp_zb_lock_acquire(pdMS_TO_TICKS(50))) return false;
+    esp_zb_zcl_attr_t* st = esp_zb_zcl_get_attribute(DOWNLIGHT_ENDPOINT,
+        ESP_ZB_ZCL_CLUSTER_ID_OTA_UPGRADE, ESP_ZB_ZCL_CLUSTER_CLIENT_ROLE,
+        ESP_ZB_ZCL_ATTR_OTA_UPGRADE_IMAGE_STATUS_ID);
+    esp_zb_zcl_attr_t* off = esp_zb_zcl_get_attribute(DOWNLIGHT_ENDPOINT,
+        ESP_ZB_ZCL_CLUSTER_ID_OTA_UPGRADE, ESP_ZB_ZCL_CLUSTER_CLIENT_ROLE,
+        ESP_ZB_ZCL_ATTR_OTA_UPGRADE_FILE_OFFSET_ID);
+    const bool ok = st && off && st->data_p && off->data_p;
+    if (ok) {
+        *status = *(uint8_t*)st->data_p;
+        *offset = *(uint32_t*)off->data_p;
+    }
+    esp_zb_lock_release();
+    return ok;
+}
+
+// A failed download leaves the Arduino library's OTA parser mid-image (it only
+// resets on success), so every retry would fail INVALID_IMAGE until a restart.
+// Snapshot the light, restart, and let zigbee_light_init() put it back; the
+// next image query then retries a scheduled update from scratch.
+static void ota_recover(OtaRecoverReason reason, uint32_t offset) {
+    ota_snapshot_save(&s_ota_snapshot, &s_state, reason, offset, s_prior_recoveries);
+    log_w("OTA %s at offset %lu -- recovery #%u, restarting",
+          reason == OTA_RECOVER_STALL ? "stalled" : "aborted",
+          (unsigned long)offset, s_ota_snapshot.recoveries);
+    delay(100);   // let the log line out
+    esp_restart();
+}
+
 void zigbee_light_init() {
     fixture_state_init(&s_state);
+    ring_sync_init(&s_ring_sync);
     s_state.ring.scene = scene_store_get_active();
+
+    // After an OTA recovery restart, put the light back as it was -- see
+    // ota_recover(). Only a software restart with a valid record qualifies; a
+    // power loss leaves garbage the checksum rejects. Invalidated on every boot
+    // either way, so a record can restore at most once.
+    if (esp_reset_reason() == ESP_RST_SW && ota_snapshot_valid(&s_ota_snapshot)) {
+        s_state            = s_ota_snapshot.state;
+        s_prior_recoveries = s_ota_snapshot.recoveries;
+        s_restored         = true;
+        log_w("Restored light state after OTA recovery #%u (%s at offset %lu)",
+              s_ota_snapshot.recoveries,
+              s_ota_snapshot.reason == OTA_RECOVER_STALL ? "stall" : "abort",
+              (unsigned long)s_ota_snapshot.offset);
+        // No colour-sentinel seeding needed here any more: ring_command.h tells
+        // a colour command from an On/Off or Level one without consulting the
+        // colour at all, so the library sitting at its power-up default costs
+        // nothing. The state/level baseline is still seeded to the library's
+        // defaults above and moved to the restored values by the re-sync in
+        // zigbee_light_loop(), once Zigbee.begin() has actually joined.
+    }
+    ota_snapshot_invalidate(&s_ota_snapshot);
+    ota_watch_init(&s_ota_watch);
 
     // ── endpoint 1: downlight ──
     s_down.onLightChangeTemp(on_downlight_change_temp);
@@ -267,6 +351,11 @@ void zigbee_light_init() {
     s_down.onLightChangeHsv(on_downlight_change_hsv);
     s_down.onIdentify(on_identify);
     s_down.setManufacturerAndModel("Lumary", "LumaryBrainRevA");
+    // Mains-powered ceiling fixture, not battery -- left at the default
+    // (setPowerSource never called) the Basic cluster's power source attribute
+    // stays 0x00 Unknown, which is what Z2M's device page was showing next to
+    // the (correct) Router type.
+    s_down.setPowerSource(ZB_POWER_SOURCE_MAINS);
     s_down.setLightColorCapabilities(ZIGBEE_COLOR_CAPABILITY_COLOR_TEMP);
     if (!s_down.setLightColorTemperatureRange(CCT_MIRED_COOL, CCT_MIRED_WARM)) {
         log_e("Failed to publish colour temperature range");
@@ -287,6 +376,7 @@ void zigbee_light_init() {
     s_ring.onLightChangeHsv(on_ring_change_hsv);
     s_ring.onCustomClusterCommand(on_custom_command);
     s_ring.setManufacturerAndModel("Lumary", "LumaryBrainRevA");
+    s_ring.setPowerSource(ZB_POWER_SOURCE_MAINS);
     s_ring.setLightColorCapabilities(ZIGBEE_COLOR_CAPABILITY_HUE_SATURATION
                                    | ZIGBEE_COLOR_CAPABILITY_X_Y);
 
@@ -309,6 +399,44 @@ bool zigbee_light_connected() {
 }
 
 void zigbee_light_loop() {
+    // OTA abort/stall watch -- see ota_watch.h.
+    static uint32_t s_ota_sample_at = 0;
+    const uint32_t now = millis();
+    if (Zigbee.connected() && now - s_ota_sample_at >= OTA_WATCH_SAMPLE_MS) {
+        s_ota_sample_at = now;
+        uint8_t  status;
+        uint32_t offset;
+        if (read_ota_client(&status, &offset)) {
+            const OtaRecoverReason r = ota_watch_step(&s_ota_watch, status, offset, now);
+            if (r != OTA_RECOVER_NONE) {
+                const uint16_t n     = uint16_t(s_prior_recoveries + 1);
+                const uint32_t delay = ota_recover_delay_ms(n);
+                if (delay == 0) {
+                    ota_recover(r, ota_watch_progress(&s_ota_watch));
+                } else {
+                    log_w("OTA %s at offset %lu -- recovery #%u deferred %lu s (backoff)",
+                          r == OTA_RECOVER_STALL ? "stalled" : "aborted",
+                          (unsigned long)ota_watch_progress(&s_ota_watch), n,
+                          (unsigned long)(delay / 1000));
+                    s_recover_pending  = true;
+                    s_recover_reason   = r;
+                    s_recover_offset   = ota_watch_progress(&s_ota_watch);
+                    s_recover_since_ms = now;
+                    s_recover_delay_ms = delay;
+                }
+            }
+        }
+    }
+
+    // A deferred recovery restart -- see item B. Deliberately not gated on
+    // Zigbee.connected(): the watcher has already fired for this boot and
+    // won't again, so this is the only path left that still needs to run
+    // while we wait out the backoff.
+    if (s_recover_pending && now - s_recover_since_ms >= s_recover_delay_ms) {
+        s_recover_pending = false;
+        ota_recover(s_recover_reason, s_recover_offset);
+    }
+
     // The OTA query can only be issued once we're on a network. After this first
     // request the stack re-queries hourly on its own.
     static bool s_joined_once = false;
@@ -316,6 +444,23 @@ void zigbee_light_loop() {
         s_joined_once = true;
         s_down.requestOTAUpdate();
         log_i("Zigbee joined; OTA update requested");
+
+        // A restored fixture must bring the light library's private on/off and
+        // level copies into line, or an Off to a restored-on light is swallowed
+        // (zbAttributeSet only calls back on a change). Normal boots skip this.
+        if (s_restored) {
+            s_suppress_light_callbacks = true;
+            s_down.setLightLevel(s_state.down.level);
+            s_down.setLightState(s_state.down.on);
+            s_ring.setLightLevel(s_state.ring.level);
+            s_ring.setLightState(s_state.ring.on);
+            s_suppress_light_callbacks = false;
+            // The library moved but never called back, so move the ring's
+            // baseline with it. Left at the boot defaults, a genuine colour
+            // command that happened to match them would read as an On/Off and
+            // be dropped instead of applied.
+            ring_sync_note(&s_ring_sync, s_state.ring.on, s_state.ring.level);
+        }
 
         // Tell the coordinator what we actually are, before anything asks. The
         // light boots off with the stored effect, and the effect attribute is

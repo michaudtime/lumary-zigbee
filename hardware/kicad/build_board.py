@@ -8,6 +8,12 @@ netlist in ../schematic-nets.md. Run with KiCad 10's bundled Python:
 Produces: lumary-brain.kicad_pcb  (all footprints placed + every net assigned +
 board outline). Routing is done by hand in KiCad afterwards.
 """
+# WARNING -- DO NOT RUN THIS AGAINST THE REAL BOARD.
+# board.Save() below is unconditional and this script also overwrites
+# lumary-brain.kicad_pro. lumary-brain.kicad_pcb is hand-routed and is the
+# artifact of record; re-running this destroys every track. The tables below
+# are kept in sync with the board by hand -- hardware/kicad/check_board.py
+# fails if they drift. To seed a *new* board, copy this script and change OUT.
 import os, sys
 import pcbnew
 
@@ -15,13 +21,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT  = os.path.join(HERE, "lumary-brain.kicad_pcb")
 FPBASE = r"C:/Program Files/KiCad/10.0/share/kicad/footprints"
 
-BOARD_W, BOARD_H = 63.3, 31.3   # mm
-# Ends are single 18mm-radius arcs (case corner rounding, user-measured): each end
-# bulges sagitta = R - sqrt(R^2-(H/2)^2) ~= 9.1mm deep -> ~45mm straight section
-# (matches user's "about 44mm square portion").
+BOARD_W, BOARD_H = 62.3, 30.3   # mm
+# Ends are single 17.5mm-radius arcs (case corner rounding, user-measured): each end
+# bulges sagitta = R - sqrt(R^2-(H/2)^2) ~= 8.74mm deep -> ~44.8mm straight section
+# (matches user's original measurement of "about 44mm square portion").
 import math as _math
-END_R  = 18.0
-SAG    = END_R - _math.sqrt(END_R**2 - (BOARD_H/2)**2)   # ~9.11 mm
+END_R  = 17.5
+SAG    = END_R - _math.sqrt(END_R**2 - (BOARD_H/2)**2)   # ~8.74 mm
 
 def mm(v): return pcbnew.FromMM(v)
 def xy(x, y): return pcbnew.VECTOR2I(mm(x), mm(y))
@@ -40,10 +46,10 @@ COMPONENTS = {
  "D2": ("Diode_SMD","D_SOD-123","B5819W"),
  "D3": ("Diode_SMD","D_SMA","SMAJ5.0A"),
  "J1": ("Connector_JST","JST_PH_S3B-PH-K_1x03_P2.00mm_Horizontal","PWR_IN"),
- "J2": ("Connector_Molex","Molex_PicoBlade_53047-0710_1x07_P1.25mm_Vertical","CN1"),
+ "J2": ("Connector_JST","JST_ZH_S7B-ZR-SM4A-TF_1x07-1MP_P1.50mm_Horizontal","CN1"),
  "J3": ("Connector_USB","USB_C_Receptacle_HRO_TYPE-C-31-M-12","USB-C"),
- "SW1":("Button_Switch_SMD","Panasonic_EVQPUJ_EVQPUA","BOOT"),
- "SW2":("Button_Switch_SMD","Panasonic_EVQPUJ_EVQPUA","EN"),
+ "SW1":("Button_Switch_SMD","Panasonic_EVQPUL_EVQPUC","BOOT"),
+ "SW2":("Button_Switch_SMD","Panasonic_EVQPUL_EVQPUC","EN"),
  "C1": ("Capacitor_SMD","C_0805_2012Metric","10uF/50V"),
  "C2": ("Capacitor_SMD","C_0603_1608Metric","10uF"),
  "C3": ("Capacitor_SMD","C_0603_1608Metric","1uF"),
@@ -54,8 +60,8 @@ COMPONENTS = {
  "C8": ("Capacitor_SMD","C_0402_1005Metric","1uF"),
  "R1": ("Resistor_SMD","R_0402_1005Metric","100R"),
  "R2": ("Resistor_SMD","R_0402_1005Metric","100R"),
- "R3": ("Resistor_SMD","R_0402_1005Metric","100k"),
- "R4": ("Resistor_SMD","R_0402_1005Metric","100k"),
+ "R3": ("Resistor_SMD","R_0402_1005Metric","10k"),
+ "R4": ("Resistor_SMD","R_0402_1005Metric","10k"),
  "R5": ("Resistor_SMD","R_0402_1005Metric","200R"),
  "R6": ("Resistor_SMD","R_0402_1005Metric","10k"),
  "R7": ("Resistor_SMD","R_0402_1005Metric","5.1k"),
@@ -79,15 +85,15 @@ POS = {
  # USB right-of-center bottom w/ ESD+CC hugging it, buffer top-right by J2.
  "U1":(19.8, 8.3, 90.0),
  "J1":(23.85, 23.6, -90.0),
- "J2":(59.5, 19.0, 90.0),
+ "J2":(56.15, 15.15, 90.0),
  "J3":(41.93, 25.95, 0.0),
  "Q1":(37.35, 12.66, 90.0),
  "Q2":(42.2, 8.54, 90.0),
- "Q3":(51.5, 9.34, 90.0),
+ "Q3":(50.65, 8.8375, 90.0),
  "D1":(46.95, 6.8, 0.0),
  "D2":(41.55, 5.2, 0.0),
  "D3":(21.6, 19.05, 0.0),
- "C1":(53.4, 20.85, 90.0),
+ "C1":(50.8926, 20.45, 90.0),
  "SW1":(31.12, 20.3, 0.0),
  "SW2":(31.12, 26.3, 0.0),
  "U2":(36.75, 4.44, 90.0),
@@ -149,7 +155,7 @@ N("RING_DATA", ("R5","2"),("J2","6"))
 # ==========================================================================
 def main():
     board = pcbnew.NewBoard(OUT)
-    board.SetCopperLayerCount(4)
+    board.SetCopperLayerCount(2)
 
     # create nets
     nets = {}
@@ -217,7 +223,7 @@ def main():
         ref.SetTextPos(f.GetPosition())
         f.Value().SetVisible(False)
 
-    # board outline: straight top/bottom + single 18mm-radius arc at each end
+    # board outline: straight top/bottom + single 17.5mm-radius arc at each end
     W,H,R,S = BOARD_W, BOARD_H, END_R, SAG
     def line(x1,y1,x2,y2):
         s=pcbnew.PCB_SHAPE(board); s.SetShape(pcbnew.SHAPE_T_SEGMENT)
@@ -256,7 +262,7 @@ def main():
                 ka.SetDoNotAllowTracks(False); ka.SetDoNotAllowVias(False)
                 ka.SetDoNotAllowPads(False);   ka.SetDoNotAllowFootprints(False)
                 ls = pcbnew.LSET(); [ls.AddLayer(l) for l in
-                     (pcbnew.F_Cu, pcbnew.In1_Cu, pcbnew.In2_Cu, pcbnew.B_Cu)]
+                     (pcbnew.F_Cu, pcbnew.B_Cu)]
                 ka.SetLayerSet(ls)
                 o = ka.Outline().NewOutline()
                 c = pad.GetPosition()
@@ -264,9 +270,11 @@ def main():
                     ka.Outline().Append(int(c.x+dx), int(c.y+dy), o)
                 board.Add(ka)
 
-    # GND zones: pours on F/B + solid planes on both inner layers, following the
-    # rounded outline inset 0.6mm (arcs polygonised). The module's antenna
-    # rule-area keeps copper out of the antenna region.
+    # GND zones: pours on F.Cu and B.Cu (the only two copper layers -- rev B
+    # dropped In1.Cu/In2.Cu, which carried no routing, only ground pours that
+    # duplicated F/B), following the rounded outline inset 0.6mm (arcs
+    # polygonised). The module's antenna rule-area keeps copper out of the
+    # antenna region.
     INSET = 0.6
     def zone_pts():
         # radial inset: end arcs shrink to radius END_R-INSET about the same centers
@@ -278,7 +286,7 @@ def main():
         for y in reversed(ys):  pts.append((W - xli(y), y))          # right arc, bottom→top
         return pts
     ZPTS = zone_pts()
-    for layer in (pcbnew.F_Cu, pcbnew.In1_Cu, pcbnew.In2_Cu, pcbnew.B_Cu):
+    for layer in (pcbnew.F_Cu, pcbnew.B_Cu):
         z = pcbnew.ZONE(board)
         z.SetLayer(layer)
         z.SetNet(nets["GND"])
@@ -307,12 +315,20 @@ def main():
                 "diff_pair_width":0.2,"line_style":0,"microvia_diameter":0.3,
                 "microvia_drill":0.1,"wire_width":6,
                 "pcb_color":"rgba(0, 0, 0, 0.000)","schematic_color":"rgba(0, 0, 0, 0.000)"}
-    POWER_NETS = ["+36V","+4V7","+4V7_IN","+3V3","VBUS","LDO_IN","CW_RET","WW_RET"]
+    # Only +4V7 and +4V7_IN get the wider 0.5mm Power class. The other six nets
+    # that carry meaningful power (+36V, CW_RET, WW_RET at 380 mA fixed by the
+    # constant-current driver; +3V3, VBUS, LDO_IN at ~0.2 A module draw) all sit
+    # comfortably under the 0.74 A a 0.2 mm/1oz trace supports at a 10C rise, so
+    # they stay on Default. Putting all eight in Power was tried and caused 25 of
+    # 28 DRC clearance violations -- rev B reverted those six back to 0.2 mm.
+    POWER_NETS = ["+4V7", "+4V7_IN"]
     data = {
       "board": {"design_settings": {"defaults": {}}},
       "meta": {"filename": "lumary-brain.kicad_pro", "version": 3},
       "net_settings": {
-        "classes": [nc("Default",0.25,0.6,0.3,0.2), nc("Power",0.5,0.8,0.4,0.2)],
+        # Default track width matches the project file (lumary-brain.kicad_pro),
+        # which is 0.2mm, not the 0.25mm this script previously wrote.
+        "classes": [nc("Default",0.2,0.6,0.3,0.2), nc("Power",0.5,0.8,0.4,0.2)],
         "meta": {"version": 4},
         "net_colors": None,
         "netclass_assignments": None,
