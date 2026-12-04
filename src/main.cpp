@@ -9,6 +9,7 @@
 #include "light_state.h"
 #include "brightness.h"
 #include "scene_store.h"
+#include "slot_store.h"
 #include "zigbee_light.h"
 #include "identify.h"
 
@@ -77,6 +78,7 @@ void setup() {
     esp_task_wdt_add(nullptr);   // watch this task -- setup() and loop() both run on it
 
     scene_store_init();
+    slot_store_init();
     Serial.println("LED driver init ok");
 
 #if !BENCH_DEMO_MODE
@@ -87,7 +89,9 @@ void setup() {
 void loop() {
     static uint32_t frame_start  = 0;
     static uint32_t effect_start = 0;
-    static uint8_t  shown_scene  = 0xFF;   // forces a restart on first frame
+    static uint8_t  shown_scene  = 0xFF;        // forces a load on first frame
+    static uint32_t shown_epoch  = 0xFFFFFFFF;  // forces a load on first frame
+    static EffectRecipe recipe;                  // cached running recipe
 
     esp_task_wdt_reset();
 
@@ -112,12 +116,21 @@ void loop() {
 #else
     const FixtureState* s = zigbee_light_state();
 
-    // Restart the animation clock when the scene changes, so effects begin
-    // from frame 0. The recipe itself comes from flash (kDefaultRecipes),
-    // not NVS, so there is nothing to load anymore.
-    if (s->ring.scene != shown_scene) {
-        shown_scene  = s->ring.scene;
-        effect_start = now;
+    // Reload the running recipe when the selection changes OR when a slot
+    // write bumps the epoch (overwriting the running slot must show within a
+    // frame). The animation clock restarts only on a scene change -- an
+    // overwrite should not jump the pattern back to frame 0.
+    const uint32_t epoch = zigbee_light_slot_epoch();
+    if (s->ring.scene != shown_scene || epoch != shown_epoch) {
+        const bool scene_changed = (s->ring.scene != shown_scene);
+        shown_scene = s->ring.scene;
+        shown_epoch = epoch;
+        if (scene_changed) effect_start = now;
+        if (s->ring.scene < EFFECT_COUNT) {
+            recipe = kDefaultRecipes[s->ring.scene];
+        } else if (!slot_store_load(s->ring.scene, &recipe)) {
+            recipe = kDefaultRecipes[0];   // slot vanished under us; fall back
+        }
     }
 
     const bool on  = s->ring.on;
@@ -146,12 +159,6 @@ void loop() {
         if (s->ring.mode == MODE_COLOR) {
             fx_ring_solid(ring_solid_params(&s->ring), leds, on);
         } else {
-            // Corruption guard: ring_set_scene() bounds the index against
-            // EFFECT_COUNT at the source, but scene_store_get_active() only
-            // bounds against NVS_MAX_SCENES, and a stale NVS value must not
-            // index past the recipe table.
-            const EffectRecipe& recipe = (s->ring.scene < EFFECT_COUNT)
-                ? kDefaultRecipes[s->ring.scene] : kDefaultRecipes[0];
             recipe_render(recipe, now - effect_start, s->ring.level, on, leds, RING_NUM_LEDS);
         }
 

@@ -2,6 +2,8 @@
 #include "config.h"
 #include "scene_store.h"
 #include "effect_params.h"
+#include "slot_command.h"
+#include "slot_store.h"
 #include "identify.h"
 #include "ring_command.h"
 #include <Arduino.h>
@@ -17,6 +19,12 @@ static FixtureState s_state;
 // Written on the Zigbee task, read on the Arduino render task. A single
 // aligned 32-bit word needs no mutex, but the volatile is load-bearing.
 static volatile uint32_t s_identify_until = 0;
+
+// Bumped on every successful slot write (save / name / clear); the render
+// loop reloads the running recipe when it moves, so overwriting the slot
+// that is running shows on the ring within a frame (global constraint).
+// Same single-word volatile reasoning as s_identify_until above.
+static volatile uint32_t s_slot_epoch = 0;
 
 // OTA abort recovery -- see ota_watch.h and ota_snapshot.h.
 //
@@ -269,17 +277,133 @@ static void on_identify(uint16_t time) {
 
 // Effect selection. Runs on the Zigbee task. Everything is validated before it
 // reaches light_state, because this payload comes straight off the air.
+//
+// WIRE-FORMAT ASSUMPTION (Task 1 spike must confirm): inbound payloads are the
+// ZCL parameters concatenated in order, OCTET_STR/CHAR_STR arriving as a length
+// byte plus data -- src/slot_command.h owns every layout. Outbound reports go
+// through send_slot_report() below; if the spike finds the stack frames them
+// differently, the fix is localized to those two spots.
+static void send_slot_report(uint8_t cmd_id, const uint8_t* payload, uint16_t len) {
+    esp_zb_zcl_custom_cluster_cmd_req_t cmd = {};
+    cmd.zcl_basic_cmd.src_endpoint          = RING_ENDPOINT;
+    cmd.zcl_basic_cmd.dst_endpoint          = 1;          // coordinator
+    cmd.zcl_basic_cmd.dst_addr_u.addr_short = 0x0000;      // coordinator
+    cmd.address_mode     = ESP_ZB_APS_ADDR_MODE_16_ENDP_PRESENT;
+    cmd.profile_id       = ESP_ZB_AF_HA_PROFILE_ID;
+    cmd.cluster_id       = LUMARY_CLUSTER_ID;
+    cmd.manuf_specific   = 1;                              // 0xFC00 is a manuf cluster
+    cmd.direction        = ESP_ZB_ZCL_CMD_DIRECTION_TO_CLI;
+    cmd.dis_default_resp = 0;
+    cmd.manuf_code       = ZB_MANUFACTURER_CODE;
+    cmd.custom_cmd_id    = cmd_id;
+    cmd.data.type        = ESP_ZB_ZCL_ATTR_TYPE_OCTET_STRING;
+    cmd.data.size        = len;
+    cmd.data.value       = (void*)payload;
+    const esp_err_t err = esp_zb_zcl_custom_cluster_cmd_req(&cmd);
+    if (err != ESP_OK) {
+        log_w("Slot report 0x%02x send failed: %s", cmd_id, esp_err_to_name(err));
+    }
+}
+
 static void on_custom_command(const esp_zb_zcl_custom_cluster_command_message_t* message) {
     if (message->info.cluster != LUMARY_CLUSTER_ID) return;
-    if (message->info.command.id != LUMARY_CMD_SET_EFFECT) {
+    const uint8_t* p = (const uint8_t*)message->data.value;
+    const uint16_t n = message->data.size;
+    if (p == nullptr && n != 0) {
+        log_w("Ignored malformed Lumary command 0x%02x (no payload)", message->info.command.id);
+        return;
+    }
+    switch (message->info.command.id) {
+    case LUMARY_CMD_SET_EFFECT: {
+        if (n < 1) {
+            log_w("Ignored empty set-effect command");
+            return;
+        }
+        apply_effect(*(uint8_t*)message->data.value);
+        return;
+    }
+    case LUMARY_CMD_SAVE_RECIPE: {
+        uint8_t slot;
+        EffectRecipe r;
+        if (!slot_parse_save(p, n, &slot, &r)) {
+            log_w("Ignored malformed save-recipe command (n=%u)", n);
+            return;
+        }
+        if (!slot_store_save(slot, r)) {
+            log_w("Slot %u save failed", slot);
+            return;
+        }
+        s_slot_epoch++;
+        log_i("Slot %u saved", slot);
+        return;
+    }
+    case LUMARY_CMD_SET_SLOT_NAME: {
+        uint8_t slot;
+        char name[SLOT_NAME_MAX + 1];
+        if (!slot_parse_name(p, n, &slot, name)) {
+            log_w("Ignored malformed set-slot-name command (n=%u)", n);
+            return;
+        }
+        if (!slot_store_set_name(slot, name)) {
+            log_w("Ignored name for empty slot %u", slot);
+            return;
+        }
+        s_slot_epoch++;
+        log_i("Slot %u named", slot);
+        return;
+    }
+    case LUMARY_CMD_GET_SLOT: {
+        uint8_t seq, slot;
+        if (!slot_parse_query(p, n, &seq, &slot)) {
+            log_w("Ignored malformed get-slot command (n=%u)", n);
+            return;
+        }
+        EffectRecipe r;
+        const bool occupied = slot_store_load(slot, &r);
+        uint8_t out[SLOT_REPORT_MAX];
+        const uint16_t len = slot_encode_report(seq, slot, occupied ? &r : nullptr, out);
+        send_slot_report(LUMARY_RSP_SLOT_REPORT, out, len);
+        return;
+    }
+    case LUMARY_CMD_GET_SLOT_NAME: {
+        uint8_t seq, slot;
+        if (!slot_parse_query(p, n, &seq, &slot)) {
+            log_w("Ignored malformed get-slot-name command (n=%u)", n);
+            return;
+        }
+        // "Occupied" tracks recipe presence, not name presence: a slot whose
+        // name never arrived (power loss mid-sequence) must still read back as
+        // occupied with an empty name, never as empty (Review Focus 4).
+        EffectRecipe r;
+        const bool occupied = slot_store_load(slot, &r);
+        char name[SLOT_NAME_MAX + 1];
+        const bool has_name = slot_store_get_name(slot, name);
+        uint8_t out[SLOT_NAME_REPORT_MAX];
+        const uint16_t len = slot_encode_name_report(
+            seq, slot, occupied ? (has_name ? name : "") : nullptr, out);
+        send_slot_report(LUMARY_RSP_SLOT_NAME_REPORT, out, len);
+        return;
+    }
+    case LUMARY_CMD_CLEAR_SLOT: {
+        uint8_t slot;
+        if (!slot_parse_clear(p, n, &slot)) {
+            log_w("Ignored malformed clear-slot command (n=%u)", n);
+            return;
+        }
+        slot_store_clear(slot);
+        s_slot_epoch++;
+        log_i("Slot %u cleared", slot);
+        // Clearing the slot that is running must not leave the ring rendering
+        // a recipe that no longer exists: fall back to a built-in (§3.2).
+        if (s_state.ring.mode == MODE_SCENE && s_state.ring.scene == slot) {
+            apply_effect(EFFECT_WARM_GRADIENT);
+        }
+        return;
+    }
+    default:
         log_w("Ignored unknown Lumary command 0x%02x", message->info.command.id);
         return;
     }
-    if (message->data.value == nullptr || message->data.size < 1) {
-        log_w("Ignored empty set-effect command");
-        return;
-    }
-    apply_effect(*(uint8_t*)message->data.value);
 }
 
 // Reads the OTA client cluster's ImageUpgradeStatus and FileOffset from
@@ -495,6 +619,8 @@ static void publish_effect_attr() {
 // Runs on the Zigbee task. ring_set_scene rejects an out-of-range index
 // outright, so re-read the state rather than trusting what was asked for --
 // otherwise a bad write would persist a scene the effect engine can't render.
+// Indices 6..15 are custom slots and are only selectable when the slot holds
+// a valid recipe; an empty one is rejected, never clamped onto a built-in.
 static void apply_effect(uint8_t index) {
     if (index == LIGHT_EFFECT_NONE) {
         // "None" in the Home Assistant dropdown: stop the effect and hold the
@@ -506,7 +632,15 @@ static void apply_effect(uint8_t index) {
         return;
     }
 
-    ring_set_scene(&s_state.ring, index, EFFECT_COUNT);
+    if (index >= EFFECT_COUNT) {
+        EffectRecipe tmp;
+        if (!slot_store_load(index, &tmp)) {
+            log_w("Ignored empty custom slot %u", index);
+            return;
+        }
+    }
+
+    ring_set_scene(&s_state.ring, index, NVS_MAX_SCENES);
     if (s_state.ring.scene != index) {
         log_w("Ignored out-of-range effect %u", index);
         return;
@@ -528,4 +662,8 @@ void zigbee_light_report() {
 
 uint32_t zigbee_light_identify_until() {
     return s_identify_until;
+}
+
+uint32_t zigbee_light_slot_epoch() {
+    return s_slot_epoch;
 }

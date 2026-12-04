@@ -20,9 +20,11 @@ void zigbee_light_loop();
 // halves -- see FixtureState in light_state.h.
 const FixtureState* zigbee_light_state();
 
-// Selects one of the six ring effects and persists it to NVS. Normally driven
+// Selects one of the six built-in ring effects (indices 0..5) or a custom slot
+// (6..15, only when occupied) and persists it to NVS. Normally driven
 // from the coordinator sending LUMARY_CMD_SET_EFFECT on RING_ENDPOINT; exposed
-// for a future local button. Out-of-range indices are ignored, not clamped.
+// for a future local button. Out-of-range and empty-custom indices are ignored,
+// not clamped.
 //
 // LIGHT_EFFECT_NONE stops the effect and holds the colour already on show,
 // which is what "none" in Home Assistant's effect dropdown sends. It is not
@@ -42,3 +44,9 @@ void zigbee_light_report();
 // The render loop compares it with identify_active(); a value equal to or
 // behind now means "not identifying".
 uint32_t zigbee_light_identify_until();
+
+// Goes up by one on every successful custom-slot write (save / name / clear).
+// The render loop watches it so overwriting the slot that is running shows on
+// the ring within a frame, without waiting for a scene change. Written on the
+// Zigbee task, read on the Arduino loop task -- single aligned word, no lock.
+uint32_t zigbee_light_slot_epoch();

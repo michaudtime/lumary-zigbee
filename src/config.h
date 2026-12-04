@@ -74,6 +74,16 @@
 // the current colour. The attribute reports that same value whenever a colour
 // command has taken the fixture out of effect mode, so Home Assistant's effect
 // dropdown -- which has no null member -- always has something true to show.
+//
+// Custom effect slots (src/slot_command.h owns the byte layouts):
+#define LUMARY_CMD_SAVE_RECIPE    0x01   // in:  [slot][27][recipe];  out: slot_report
+#define LUMARY_CMD_SET_SLOT_NAME  0x02   // in:  [slot][len][name];   out: slot_name_report
+#define LUMARY_CMD_GET_SLOT       0x03   // in:  [seq][slot];         out: slot_report
+#define LUMARY_CMD_GET_SLOT_NAME  0x04   // in:  [seq][slot];         out: slot_name_report
+#define LUMARY_CMD_CLEAR_SLOT     0x05   // in:  [slot];               out: slot_name_report
+// Device -> coordinator response command IDs (the helper matches on seq):
+#define LUMARY_RSP_SLOT_REPORT      0x01  // [seq][slot][occupied][len][recipe]
+#define LUMARY_RSP_SLOT_NAME_REPORT 0x02  // [seq][slot][occupied][len][name]
 
 // Two endpoints, two Home Assistant light entities. The downlight keeps
 // endpoint 1: existing switch bindings target it and should land on the main
@@ -93,6 +103,9 @@
 #define NVS_KEY_ACTIVE_SCENE  "active_scene"
 #define NVS_FMT_VER_CURRENT   2   // 1 -> 2: effect indices renumbered, 8 -> 6
 #define NVS_MAX_SCENES        16
+// Custom slots live in their OWN namespace, never erased or reseeds by a
+// format-version bump (spec §3.2 reseed hazard). Keys: r<slot> blob, n<slot> str.
+#define SLOT_NVS_NAMESPACE    "lm_slots"
 
 // ── Watchdog ──────────────────────────────────────────
 #define WDT_TIMEOUT_MS        5000
