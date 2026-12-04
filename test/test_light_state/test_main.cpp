@@ -216,59 +216,17 @@ void test_ring_prev_scene_wraps_backwards(void) {
 
 // ── the ring: resolve ─────────────────────────────────────────────────────
 
-void test_ring_scene_mode_runs_the_stored_effect(void) {
-    RingState r;
-    ring_state_init(&r);
-    ring_set_scene(&r, 1, 6);
-    const EffectParams stored = {EffectType(1), 90, 200, 180, 60};
-    const EffectParams p      = ring_state_resolve(&r, &stored);
-    TEST_ASSERT_EQUAL(EffectType(1), p.type);
-    TEST_ASSERT_EQUAL_UINT8(90,  p.hue);
-    TEST_ASSERT_EQUAL_UINT8(60,  p.speed);
-}
-
-void test_ring_level_dims_the_stored_scene(void) {
-    RingState r;
-    ring_state_init(&r);
-    ring_set_scene(&r, 0, 6);
-    r.level = 128;
-    const EffectParams stored = {EffectType(0), 0, 255, 200, 60};
-    const EffectParams p      = ring_state_resolve(&r, &stored);
-    TEST_ASSERT_EQUAL_UINT8(scale_level(200, 128), p.brightness);
-}
-
-void test_ring_full_level_leaves_the_scene_brightness_intact(void) {
-    RingState r;
-    ring_state_init(&r);
-    ring_set_scene(&r, 0, 6);
-    r.level = 255;
-    const EffectParams stored = {EffectType(0), 0, 255, 200, 60};
-    TEST_ASSERT_EQUAL_UINT8(200, ring_state_resolve(&r, &stored).brightness);
-}
-
+// In colour mode the ring shows the held colour at the entity's level; the
+// recipe renderer handles scene mode, so there is nothing left to resolve here.
 void test_ring_colour_mode_resolves_to_the_held_colour(void) {
     RingState r;
     ring_state_init(&r);
     ring_set_color(&r, CRGB{255, 0, 0});
     r.level = 120;
-    const EffectParams stored = {EffectType(0), 0, 0, 255, 0};
-    const EffectParams p      = ring_state_resolve(&r, &stored);
+    const EffectParams p = ring_solid_params(&r);
     TEST_ASSERT_EQUAL_UINT8(0,   p.hue);
     TEST_ASSERT_EQUAL_UINT8(255, p.sat);
     TEST_ASSERT_EQUAL_UINT8(120, p.brightness);
-}
-
-// `type` is unread in colour mode -- the render loop calls fx_ring_solid
-// without consulting it -- but EffectParams is returned by value, and reading
-// an indeterminate enum later is undefined behaviour. It must be a valid index.
-void test_ring_colour_mode_still_returns_a_valid_effect_index(void) {
-    RingState r;
-    ring_state_init(&r);
-    ring_set_scene(&r, 4, 6);
-    ring_clear_scene(&r);
-    const EffectParams stored = {EffectType(0), 0, 0, 255, 0};
-    const EffectParams p      = ring_state_resolve(&r, &stored);
-    TEST_ASSERT_TRUE(uint8_t(p.type) < 6);
 }
 
 // ── the container ─────────────────────────────────────────────────────────
@@ -291,19 +249,9 @@ void test_both_sources_can_be_on_at_once(void) {
     downlight_set_cct(&f.down, CCT_MIRED_WARM);
 
     TEST_ASSERT_EQUAL_UINT8(255, downlight_level(&f.down));
-    const EffectParams p = ring_state_resolve(&f.ring, &kDefaultParams[0]);
+    const EffectParams p = ring_solid_params(&f.ring);
     TEST_ASSERT_EQUAL_UINT8(255, p.sat);
     TEST_ASSERT_EQUAL_UINT8(128, p.brightness);
-}
-
-// ── the effect table ──────────────────────────────────────────────────────
-
-void test_the_effect_table_is_six_ring_effects(void) {
-    TEST_ASSERT_EQUAL_UINT8(6, EFFECT_COUNT);
-    for (int i = 0; i < EFFECT_COUNT; i++) {
-        TEST_ASSERT_TRUE(uint8_t(kDefaultParams[i].type) < EFFECT_COUNT);
-        TEST_ASSERT_EQUAL_UINT8(i, uint8_t(kDefaultParams[i].type));   // table order == enum order
-    }
 }
 
 int main(int, char**) {
@@ -332,13 +280,8 @@ int main(int, char**) {
     RUN_TEST(test_ring_colour_mode_reports_no_effect);
     RUN_TEST(test_ring_next_scene_advances_and_wraps);
     RUN_TEST(test_ring_prev_scene_wraps_backwards);
-    RUN_TEST(test_ring_scene_mode_runs_the_stored_effect);
-    RUN_TEST(test_ring_level_dims_the_stored_scene);
-    RUN_TEST(test_ring_full_level_leaves_the_scene_brightness_intact);
     RUN_TEST(test_ring_colour_mode_resolves_to_the_held_colour);
-    RUN_TEST(test_ring_colour_mode_still_returns_a_valid_effect_index);
     RUN_TEST(test_fixture_state_init_sets_both_halves);
     RUN_TEST(test_both_sources_can_be_on_at_once);
-    RUN_TEST(test_the_effect_table_is_six_ring_effects);
     return UNITY_END();
 }

@@ -4,6 +4,8 @@
 #include "led_driver.h"
 #include "effects.h"
 #include "effect_params.h"
+#include "effect_recipe.h"
+#include "recipe_render.h"
 #include "light_state.h"
 #include "brightness.h"
 #include "scene_store.h"
@@ -85,8 +87,7 @@ void setup() {
 void loop() {
     static uint32_t frame_start  = 0;
     static uint32_t effect_start = 0;
-    static uint8_t  shown_scene  = 0xFF;   // forces a scene load on first frame
-    static EffectParams scene;
+    static uint8_t  shown_scene  = 0xFF;   // forces a restart on first frame
 
     esp_task_wdt_reset();
 
@@ -101,28 +102,26 @@ void loop() {
 #if BENCH_DEMO_MODE
     static uint8_t demo_idx = 0;
     if (now - effect_start > 5000) {
-        demo_idx     = (demo_idx + 1) % EFFECT_COUNT;
+        demo_idx     = (demo_idx + 1) % RECIPE_BUILTIN_COUNT;
         effect_start = now;
-        Serial.printf("Effect: %s\n", kEffects[demo_idx].name);
+        Serial.printf("Effect recipe: %u\n", demo_idx);
     }
-    EffectParams p = kDefaultParams[demo_idx];
-    const bool on  = true;
+    recipe_render(kDefaultRecipes[demo_idx], now - effect_start, 255, true, leds, RING_NUM_LEDS);
+    led_driver_show(leds, RING_NUM_LEDS);
+    return;
 #else
     const FixtureState* s = zigbee_light_state();
 
-    // Scene params live in NVS; only re-read them when the scene actually
-    // changes, and restart the animation clock so effects begin from frame 0.
+    // Restart the animation clock when the scene changes, so effects begin
+    // from frame 0. The recipe itself comes from flash (kDefaultRecipes),
+    // not NVS, so there is nothing to load anymore.
     if (s->ring.scene != shown_scene) {
         shown_scene  = s->ring.scene;
         effect_start = now;
-        scene_store_load(shown_scene, &scene);
     }
 
-    EffectParams p = ring_state_resolve(&s->ring, &scene);
     const bool on  = s->ring.on;
 #endif
-
-    if (p.type >= EFFECT_COUNT) p.type = EFFECT_WARM_GRADIENT;   // NVS corruption guard
 
     // Identify overrides whatever is running, without disturbing it: FixtureState
     // is untouched, so when the deadline passes the next frame resumes normally.
@@ -143,11 +142,18 @@ void loop() {
         led_driver_set_cw(0);
         led_driver_set_ww(0);
     } else {
-#if BENCH_DEMO_MODE
-        kEffects[p.type].fn(now - effect_start, p, leds, on);
-#else
-        if (s->ring.mode == MODE_COLOR) fx_ring_solid(p, leds, on);
-        else                            kEffects[p.type].fn(now - effect_start, p, leds, on);
+#if !BENCH_DEMO_MODE
+        if (s->ring.mode == MODE_COLOR) {
+            fx_ring_solid(ring_solid_params(&s->ring), leds, on);
+        } else {
+            // Corruption guard: ring_set_scene() bounds the index against
+            // EFFECT_COUNT at the source, but scene_store_get_active() only
+            // bounds against NVS_MAX_SCENES, and a stale NVS value must not
+            // index past the recipe table.
+            const EffectRecipe& recipe = (s->ring.scene < EFFECT_COUNT)
+                ? kDefaultRecipes[s->ring.scene] : kDefaultRecipes[0];
+            recipe_render(recipe, now - effect_start, s->ring.level, on, leds, RING_NUM_LEDS);
+        }
 
         const WhiteMix w = white_mix_gamma(downlight_level(&s->down), s->down.cct);
         led_driver_set_ww(w.ww);

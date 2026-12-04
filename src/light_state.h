@@ -166,25 +166,18 @@ inline void ring_prev_scene(RingState* s, uint8_t scene_count) {
     ring_set_scene(s, uint8_t((s->scene + scene_count - 1) % scene_count), scene_count);
 }
 
-// Combines the live ring state with the stored parameters of the active scene.
-// Unlike the old combined resolve there is no white branch -- the downlight is
-// a separate entity that never passes through here.
-inline EffectParams ring_state_resolve(const RingState* s, const EffectParams* scene) {
+// What the MODE_COLOR branch of the render loop shows: the held colour at the
+// entity's level. Scene mode no longer resolves through here at all -- the
+// render loop renders `kDefaultRecipes[scene]` (and, from Task 4, custom slots)
+// with recipe_render(). `type` and `speed` are unread in this branch but must
+// hold defined values: EffectParams is returned by value, and reading an
+// indeterminate enum later is undefined behaviour.
+inline EffectParams ring_solid_params(const RingState* s) {
     EffectParams p;
-    if (s->mode == MODE_COLOR) {
-        // `type` is unread in this branch: the render loop checks `mode` and
-        // calls fx_ring_solid without consulting it. It must still hold a valid
-        // index -- EffectParams is returned by value, and reading an
-        // indeterminate enum later is undefined behaviour. `scene` is always
-        // in range, ring_set_scene having rejected anything else.
-        p.type       = EffectType(s->scene);
-        p.hue        = s->hue;
-        p.sat        = s->sat;
-        p.brightness = s->level;
-        p.speed      = 0;
-    } else {
-        p            = *scene;
-        p.brightness = scale_level(scene->brightness, s->level);
-    }
+    p.type       = EffectType(s->scene);
+    p.hue        = s->hue;
+    p.sat        = s->sat;
+    p.brightness = s->level;
+    p.speed      = 0;
     return p;
 }

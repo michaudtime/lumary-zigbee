@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include "effect_params.h"   // EFFECT_COUNT -- the built-in recipes mirror it positionally
 
 // A ring effect described as DATA rather than as a C function.
 //
@@ -194,3 +195,9 @@ static const EffectRecipe kDefaultRecipes[] = {
 };
 
 #define RECIPE_BUILTIN_COUNT (sizeof(kDefaultRecipes) / sizeof(kDefaultRecipes[0]))
+
+// The built-in recipes ARE the six EffectType enum values, positionally: the
+// Z2M converter maps effect index -> name, and Home Assistant's effect_list is
+// built from it. If these ever disagree, the wrong recipe runs for an index.
+static_assert(RECIPE_BUILTIN_COUNT == EFFECT_COUNT,
+              "kDefaultRecipes must have exactly one entry per EffectType, in order");
