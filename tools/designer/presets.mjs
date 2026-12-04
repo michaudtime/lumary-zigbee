@@ -230,4 +230,20 @@ export const PRESETS = [
             brightness: 230,
         }),
     },
+
+    // ── lifted from the stock Tuya app ────────────────────────────────────
+    {
+        name: 'Night Service',
+        note: 'Indigo, amber, violet, teal -- the stock Lumary scene. Palette is exact; motion is a guess.',
+        // Palette decoded from the stock DP 56 payload 014a0832320000006400f75000294f010d3800a327:
+        // hue/sat (247,80%) (41,79%) (269,56%) (163,39%), scaled to 0-255.
+        // shortcut: the stock header's animation bytes (08 32 32) are undecoded,
+        // so rotate-gradient at a slow speed is a guess; tune against the real light.
+        recipe: makeRecipe({
+            palette_kind: PALETTE_STOPS,
+            stops: [stop(175, 204, 255), stop(29, 201, 255),
+                    stop(191, 143, 255), stop(116, 99, 255)],
+            spatial: SPATIAL_GRADIENT, motion: MOTION_ROTATE, speed: 30,
+        }),
+    },
 ];
