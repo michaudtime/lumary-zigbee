@@ -47,10 +47,12 @@ await test('effect is readable, not write-only like the Identify preset', () => 
     assert.equal(effect.access, 0b111);
 });
 
-await test('effect list is `none` plus the six firmware effects, none first', () => {
+await test('effect list is `none`, the six firmware effects, then custom_1..custom_10', () => {
     assert.deepEqual(effect.values, [
         'none', 'warm_gradient', 'color_gradient', 'breathing',
         'color_cycle', 'chase', 'nightlight',
+        'custom_1', 'custom_2', 'custom_3', 'custom_4', 'custom_5',
+        'custom_6', 'custom_7', 'custom_8', 'custom_9', 'custom_10',
     ]);
 });
 
@@ -325,6 +327,154 @@ await test('custom cluster is 0xFC00, attribute 0x0000, command 0x00', () => {
 await test('the model still matches setManufacturerAndModel in the firmware', () => {
     assert.deepEqual(def.zigbeeModel, ['LumaryBrainRevA']);
     assert.equal(def.vendor, 'Lumary');
+});
+
+// ── selecting a custom effect reads the truth back ────────────────────────
+// The firmware silently ignores a selection of an empty slot -- the ring keeps
+// running whatever it ran -- so optimistic state for custom_N would be a lie
+// (Review Focus 2). Selecting a custom effect must send the command AND read
+// the attribute back; selecting a built-in stays optimistic with no read.
+
+await test('selecting custom_1..custom_10 sends wire indices 6..15, then reads back', async () => {
+    const recorded = [];
+    const entity = {
+        command: async (cluster, cmd, payload) => { recorded.push({cmd, payload}); },
+        read: async (cluster, attrs) => { recorded.push({attrs}); },
+    };
+    for (const [name, wire] of [['custom_1', 6], ['custom_3', 8], ['custom_10', 15]]) {
+        recorded.length = 0;
+        const res = await tzEffect.convertSet(entity, 'effect', name, {});
+        assert.deepEqual(recorded, [{cmd: 'setEffect', payload: {effect: wire}}, {attrs: ['effect']}]);
+        assert.equal(res?.state, undefined, `${name} must not set optimistic state`);
+    }
+});
+
+await test('selecting a built-in is unchanged: optimistic state, no read-back', async () => {
+    const recorded = [];
+    const entity = {
+        command: async (cluster, cmd, payload) => { recorded.push({cmd, payload}); },
+        read: async () => { recorded.push('read'); },
+    };
+    const res = await tzEffect.convertSet(entity, 'effect', 'chase', {});
+    assert.deepEqual(recorded, [{cmd: 'setEffect', payload: {effect: 4}}]);
+    assert.deepEqual(res, {state: {effect: 'chase'}});
+});
+
+// ── the slot API (helper-facing; deliberately not exposed) ────────────────
+// Z2M routes a set payload key to any toZigbee converter claiming it, exposed
+// or not (lib/extension/publish.ts matches `c.key.includes(key)` with no
+// expose check), so these five keys work without exposes. User-facing slots
+// are 1..10; the wire carries 6..15 and the +5 mapping lives in the
+// converter only.
+
+const tzFor = (key) => def.toZigbee.find((c) => c.key.includes(key));
+
+const recordingEntity = () => {
+    const sent = [];
+    return {sent, command: async (cluster, cmd, payload) => { sent.push({cluster, cmd, payload}); }};
+};
+
+// Slot commands must address endpoint 2 -- the ring owns the custom cluster.
+const slotMeta = (entity) => ({
+    device: {getEndpoint: (n) => { assert.equal(n, 2, 'slot commands must address endpoint 2'); return entity; }},
+});
+
+await test('slot_save maps user slot 1 to wire 6 and passes all 27 recipe bytes', async () => {
+    const entity = recordingEntity();
+    const recipe = Array.from({length: 27}, (_, i) => i);
+    await tzFor('slot_save').convertSet(entity, 'slot_save', {slot: 1, recipe}, slotMeta(entity));
+    assert.deepEqual(entity.sent, [{cluster: 'lumary', cmd: 'saveRecipe', payload: {slot: 6, recipe}}]);
+});
+
+await test('slot_save rejects a bad slot or recipe', async () => {
+    const recipe27 = Array.from({length: 27}, (_, i) => i);
+    const bad = [
+        [{slot: 0, recipe: recipe27}, /slot/],
+        [{slot: 11, recipe: recipe27}, /slot/],
+        [{slot: 1, recipe: recipe27.slice(0, 26)}, /recipe/],
+        [{slot: 1, recipe: [...recipe27.slice(0, 26), 256]}, /recipe/],
+        [{slot: 1, recipe: [...recipe27.slice(0, 26), 1.5]}, /recipe/],
+    ];
+    for (const [value, pattern] of bad) {
+        await assert.rejects(() => tzFor('slot_save').convertSet(undefined, 'slot_save', value, slotMeta(recordingEntity())), pattern);
+    }
+});
+
+await test('slot_name rejects 13 chars and non-printable, accepts empty', async () => {
+    const entity = recordingEntity();
+    const meta = slotMeta(entity);
+    await assert.rejects(() => tzFor('slot_name').convertSet(undefined, 'slot_name', {slot: 1, name: 'a'.repeat(13)}, meta), /name/);
+    await assert.rejects(() => tzFor('slot_name').convertSet(undefined, 'slot_name', {slot: 1, name: 'bad\u0001name'}, meta), /name/);
+    await tzFor('slot_name').convertSet(undefined, 'slot_name', {slot: 2, name: ''}, meta);
+    await tzFor('slot_name').convertSet(undefined, 'slot_name', {slot: 2, name: 'x'.repeat(12)}, meta);
+    assert.deepEqual(entity.sent.map((s) => s.payload), [{slot: 7, name: ''}, {slot: 7, name: 'x'.repeat(12)}]);
+});
+
+await test('slot_get passes seq through and maps the user slot to the wire', async () => {
+    const entity = recordingEntity();
+    const meta = slotMeta(entity);
+    await tzFor('slot_get').convertSet(undefined, 'slot_get', {slot: 3, seq: 7}, meta);
+    await tzFor('slot_get_name').convertSet(undefined, 'slot_get_name', {slot: 10, seq: 255}, meta);
+    await tzFor('slot_clear').convertSet(undefined, 'slot_clear', {slot: 1}, meta);
+    assert.deepEqual(entity.sent, [
+        {cluster: 'lumary', cmd: 'getSlot', payload: {seq: 7, slot: 8}},
+        {cluster: 'lumary', cmd: 'getSlotName', payload: {seq: 255, slot: 15}},
+        {cluster: 'lumary', cmd: 'clearSlot', payload: {slot: 6}},
+    ]);
+    await assert.rejects(() => tzFor('slot_get').convertSet(undefined, 'slot_get', {slot: 1, seq: 300}, meta), /seq/);
+});
+
+// ── the device's slot reports ─────────────────────────────────────────────
+// Herdsman names a device-sent cluster command event `command<Name>` after the
+// commandsResponse entry's `name` field, and Z2M filters fromZigbee converters
+// by cluster+type, so these match on those event types. Wire slot -> user slot
+// happens here, the one place reports cross back over.
+
+const fzFor = (type) => def.fromZigbee.find((c) => (Array.isArray(c.type) ? c.type : [c.type]).includes(type));
+
+await test('fz slot_report maps wire slot 6 to user slot 1, keeps seq, bools occupied', () => {
+    const out = fzFor('commandSlotReport').convert({}, {data: {seq: 42, slot: 6, occupied: 1, recipe: Buffer.from([1, 2, 3])}});
+    assert.deepEqual(out, {slot_report: {seq: 42, slot: 1, occupied: true, recipe: [1, 2, 3]}});
+});
+
+await test('fz slot_report: an empty slot reads back occupied false, recipe []', () => {
+    const out = fzFor('commandSlotReport').convert({}, {data: {seq: 7, slot: 15, occupied: 0, recipe: Buffer.from([])}});
+    assert.deepEqual(out, {slot_report: {seq: 7, slot: 10, occupied: false, recipe: []}});
+});
+
+await test('fz slot_name_report: an empty name with occupied true stays occupied', () => {
+    // Power lost between saveRecipe and setSlotName: the slot is occupied but
+    // unnamed. It must read back occupied -- never "empty" (Review Focus 4).
+    const out = fzFor('commandSlotNameReport').convert({}, {data: {seq: 9, slot: 6, occupied: 1, name: ''}});
+    assert.deepEqual(out, {slot_name_report: {seq: 9, slot: 1, occupied: true, name: ''}});
+});
+
+// ── the slot API's wire contract ──────────────────────────────────────────
+// Command IDs must match src/config.h; parameter ORDER is the wire layout --
+// herdsman serializes/parses parameters in declaration order and the firmware
+// parses positionally (src/slot_command.h).
+
+await test('the slot commands carry the firmware IDs from src/config.h', () => {
+    const {definition} = calls.find((c) => c.fn === 'deviceAddCustomCluster');
+    assert.equal(definition.commands.saveRecipe.ID, 0x01);
+    assert.equal(definition.commands.setSlotName.ID, 0x02);
+    assert.equal(definition.commands.getSlot.ID, 0x03);
+    assert.equal(definition.commands.getSlotName.ID, 0x04);
+    assert.equal(definition.commands.clearSlot.ID, 0x05);
+    assert.equal(definition.commandsResponse.slotReport.ID, 0x01);
+    assert.equal(definition.commandsResponse.slotNameReport.ID, 0x02);
+});
+
+await test('command parameters are declared in the firmware\'s positional order', () => {
+    const {definition} = calls.find((c) => c.fn === 'deviceAddCustomCluster');
+    const names = (cmd) => cmd.parameters.map((p) => p.name);
+    assert.deepEqual(names(definition.commands.saveRecipe), ['slot', 'recipe']);
+    assert.deepEqual(names(definition.commands.setSlotName), ['slot', 'name']);
+    assert.deepEqual(names(definition.commands.getSlot), ['seq', 'slot']);
+    assert.deepEqual(names(definition.commands.getSlotName), ['seq', 'slot']);
+    assert.deepEqual(names(definition.commands.clearSlot), ['slot']);
+    assert.deepEqual(names(definition.commandsResponse.slotReport), ['seq', 'slot', 'occupied', 'recipe']);
+    assert.deepEqual(names(definition.commandsResponse.slotNameReport), ['seq', 'slot', 'occupied', 'name']);
 });
 
 console.log(`\n${passed + failed} checks, ${failed} failure${failed === 1 ? '' : 's'}`);

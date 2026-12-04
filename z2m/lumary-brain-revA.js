@@ -24,6 +24,14 @@ const ea = exposes.access;
 // value like any other, both in the dropdown and on the air.
 const EFFECT_NONE = 0xff;
 
+// src/slot_command.h: SLOT_FIRST 6, SLOT_COUNT 10. A user-facing slot N
+// (custom_N, N = 1..10) runs on wire index N+5; wireOf()/userOf() below are
+// the only place that mapping lives.
+const SLOT_FIRST = 6;
+const SLOT_COUNT = 10;
+const wireOf = (userSlot) => userSlot + SLOT_FIRST - 1; // 1 -> 6 ... 10 -> 15
+const userOf = (wireSlot) => wireSlot - SLOT_FIRST + 1; // 6 -> 1 ... 15 -> 10
+
 // Index order must match EffectType in src/effect_params.h. The names are the
 // firmware's kEffects[].name, lowercased. `none` leads because that is the
 // order Home Assistant renders the dropdown in.
@@ -39,6 +47,20 @@ const EFFECTS = {
     color_cycle: 3,
     chase: 4,
     nightlight: 5,
+    // Custom slots: wire indices SLOT_FIRST..SLOT_FIRST+SLOT_COUNT-1, which is
+    // what the firmware's slot store keys them by. The names are deliberately
+    // not user-chosen here -- the device stores the 12-char name separately
+    // (setSlotName) and Home Assistant shows custom_1..custom_10 (spec §8).
+    custom_1: wireOf(1),
+    custom_2: wireOf(2),
+    custom_3: wireOf(3),
+    custom_4: wireOf(4),
+    custom_5: wireOf(5),
+    custom_6: wireOf(6),
+    custom_7: wireOf(7),
+    custom_8: wireOf(8),
+    custom_9: wireOf(9),
+    custom_10: wireOf(10),
 };
 
 const nameFor = (index) => Object.keys(EFFECTS).find((k) => EFFECTS[k] === index);
@@ -81,6 +103,14 @@ const tzEffect = {
         // Selection is a command rather than an attribute write -- see the spec;
         // the attribute is read-only and reports what is currently running.
         await entity.command('lumary', 'setEffect', {effect: index}, {});
+        if (index >= SLOT_FIRST && index < SLOT_FIRST + SLOT_COUNT) {
+            // Custom slot: the firmware silently ignores a selection of an empty
+            // slot -- the ring keeps running whatever it ran -- so optimistic
+            // state would be a lie. Read the attribute back and let the device
+            // tell the truth (Review Focus 2).
+            await entity.read('lumary', ['effect']);
+            return;
+        }
         return {state: {effect: value}};
     },
     convertGet: async (entity) => {
@@ -113,6 +143,144 @@ const tzColorClearsEffect = {
     },
     convertGet: async (entity, key, meta) => {
         await tz.light_color_colortemp.convertGet(entity, key, meta);
+    },
+};
+
+// ── the slot API ─────────────────────────────────────────────────────────────
+// Helper-facing MQTT keys that the designer page drives; deliberately NOT
+// exposed -- they are transport, not Home Assistant entities. Z2M routes a set
+// payload key to any toZigbee converter claiming it, exposed or not
+// (lib/extension/publish.ts matches `c.key.includes(key)` with no expose
+// check), so these work without one.
+//
+// User-facing slots are 1..10; the wire carries SLOT_FIRST..+9
+// (src/slot_command.h). wireOf()/userOf() above are the only place that
+// mapping lives. Everything is validated here, at the trust boundary -- the
+// firmware validates again, and rejects rather than clamps.
+
+const checkSlot = (slot) => {
+    if (!Number.isInteger(slot) || slot < 1 || slot > SLOT_COUNT) {
+        throw new Error(`slot: expected an integer 1..${SLOT_COUNT}, got ${JSON.stringify(slot)}`);
+    }
+    return wireOf(slot);
+};
+
+const checkRecipe = (recipe) => {
+    if (!Array.isArray(recipe) || recipe.length !== 27 ||
+            recipe.some((b) => !Number.isInteger(b) || b < 0 || b > 255)) {
+        throw new Error('recipe: expected 27 integers 0..255 (EffectRecipe, src/effect_recipe.h)');
+    }
+    return recipe;
+};
+
+const checkName = (name) => {
+    if (typeof name !== 'string' || name.length > 12 || !/^[\x20-\x7e]*$/.test(name)) {
+        throw new Error('name: expected at most 12 printable ASCII characters');
+    }
+    return name;
+};
+
+const checkSeq = (seq) => {
+    if (!Number.isInteger(seq) || seq < 0 || seq > 255) {
+        throw new Error(`seq: expected an integer 0..255, got ${JSON.stringify(seq)}`);
+    }
+    return seq;
+};
+
+// All slot commands go to endpoint 2 -- the ring owns the custom cluster and
+// the firmware only listens for cluster commands there. meta.device is the
+// herdsman Device (Z2M's publish.ts passes `re.zh`), so getEndpoint(2) is
+// deterministic where the `entity` argument depends on Z2M's topic routing.
+const ringEndpoint = (meta) => {
+    const endpoint = meta?.device?.getEndpoint?.(2);
+    if (!endpoint) throw new Error('ring endpoint (2) is unavailable');
+    return endpoint;
+};
+
+const tzSlotSave = {
+    key: ['slot_save'],
+    convertSet: async (entity, key, value, meta) => {
+        const slot = checkSlot(value?.slot);
+        const recipe = checkRecipe(value?.recipe);
+        await ringEndpoint(meta).command('lumary', 'saveRecipe', {slot, recipe}, {});
+    },
+};
+
+const tzSlotName = {
+    key: ['slot_name'],
+    convertSet: async (entity, key, value, meta) => {
+        const slot = checkSlot(value?.slot);
+        const name = checkName(value?.name);
+        await ringEndpoint(meta).command('lumary', 'setSlotName', {slot, name}, {});
+    },
+};
+
+const tzSlotGet = {
+    key: ['slot_get'],
+    convertSet: async (entity, key, value, meta) => {
+        const slot = checkSlot(value?.slot);
+        const seq = checkSeq(value?.seq);
+        await ringEndpoint(meta).command('lumary', 'getSlot', {seq, slot}, {});
+    },
+};
+
+const tzSlotGetName = {
+    key: ['slot_get_name'],
+    convertSet: async (entity, key, value, meta) => {
+        const slot = checkSlot(value?.slot);
+        const seq = checkSeq(value?.seq);
+        await ringEndpoint(meta).command('lumary', 'getSlotName', {seq, slot}, {});
+    },
+};
+
+const tzSlotClear = {
+    key: ['slot_clear'],
+    convertSet: async (entity, key, value, meta) => {
+        const slot = checkSlot(value?.slot);
+        await ringEndpoint(meta).command('lumary', 'clearSlot', {slot}, {});
+    },
+};
+
+// Device -> coordinator reports. Herdsman names a device-sent cluster command
+// event `command<Name>` after the commandsResponse entry's `name` field, and
+// Z2M filters fromZigbee converters by cluster+type (lib/extension/receive.ts),
+// so these match on those event types.
+//
+// The firmware's report layout is [seq][slot][occupied][len][data...]; the len
+// byte IS the length prefix herdsman's OCTET_STR/CHAR_STR reader consumes, so
+// the cluster definition declares recipe/name without a separate length
+// parameter and the bytes line up positionally. Wire slot -> user slot happens
+// here, the one place reports cross back over.
+
+const fzSlotReport = {
+    cluster: 'lumary',
+    type: ['commandSlotReport'],
+    convert: (model, msg) => {
+        const d = msg.data;
+        return {
+            slot_report: {
+                seq: d.seq,
+                slot: userOf(d.slot),
+                occupied: !!d.occupied,
+                recipe: d.recipe ? Array.from(d.recipe) : [],
+            },
+        };
+    },
+};
+
+const fzSlotNameReport = {
+    cluster: 'lumary',
+    type: ['commandSlotNameReport'],
+    convert: (model, msg) => {
+        const d = msg.data;
+        return {
+            slot_name_report: {
+                seq: d.seq,
+                slot: userOf(d.slot),
+                occupied: !!d.occupied,
+                name: d.name ?? '',
+            },
+        };
     },
 };
 
@@ -230,17 +398,80 @@ export default {
             attributes: {
                 effect: {ID: 0x0000, type: Zcl.DataType.UINT8},
             },
+            // Coordinator -> device. Parameter order IS the wire layout:
+            // herdsman serializes parameters in declaration order and the
+            // firmware parses positionally (src/slot_command.h). OCTET_STR /
+            // CHAR_STR carry their own length prefix, which is what lines up
+            // with the firmware's [len] bytes. Command IDs match src/config.h.
             commands: {
                 setEffect: {
                     ID: 0x00,
                     parameters: [{name: 'effect', type: Zcl.DataType.UINT8}],
                 },
+                saveRecipe: {
+                    ID: 0x01,
+                    parameters: [
+                        {name: 'slot', type: Zcl.DataType.UINT8},
+                        {name: 'recipe', type: Zcl.DataType.OCTET_STR},
+                    ],
+                },
+                setSlotName: {
+                    ID: 0x02,
+                    parameters: [
+                        {name: 'slot', type: Zcl.DataType.UINT8},
+                        {name: 'name', type: Zcl.DataType.CHAR_STR},
+                    ],
+                },
+                getSlot: {
+                    ID: 0x03,
+                    parameters: [
+                        {name: 'seq', type: Zcl.DataType.UINT8},
+                        {name: 'slot', type: Zcl.DataType.UINT8},
+                    ],
+                },
+                getSlotName: {
+                    ID: 0x04,
+                    parameters: [
+                        {name: 'seq', type: Zcl.DataType.UINT8},
+                        {name: 'slot', type: Zcl.DataType.UINT8},
+                    ],
+                },
+                clearSlot: {
+                    ID: 0x05,
+                    parameters: [{name: 'slot', type: Zcl.DataType.UINT8}],
+                },
             },
-            commandsResponse: {},
+            // Device -> coordinator. Herdsman resolves these by ID and names
+            // the event `command<name>`; the `name` field is what the fz
+            // converters below match on. The firmware's [len] byte is the
+            // OCTET_STR / CHAR_STR length prefix herdsman reads -- see the
+            // slot_command.h report layouts in src/config.h.
+            commandsResponse: {
+                slotReport: {
+                    name: 'slotReport',
+                    ID: 0x01,
+                    parameters: [
+                        {name: 'seq', type: Zcl.DataType.UINT8},
+                        {name: 'slot', type: Zcl.DataType.UINT8},
+                        {name: 'occupied', type: Zcl.DataType.BOOLEAN},
+                        {name: 'recipe', type: Zcl.DataType.OCTET_STR},
+                    ],
+                },
+                slotNameReport: {
+                    name: 'slotNameReport',
+                    ID: 0x02,
+                    parameters: [
+                        {name: 'seq', type: Zcl.DataType.UINT8},
+                        {name: 'slot', type: Zcl.DataType.UINT8},
+                        {name: 'occupied', type: Zcl.DataType.BOOLEAN},
+                        {name: 'name', type: Zcl.DataType.CHAR_STR},
+                    ],
+                },
+            },
         }),
     ],
-    fromZigbee: [fzEffect],
-    toZigbee: [tzEffect, tzColorClearsEffect],
+    fromZigbee: [fzEffect, fzSlotReport, fzSlotNameReport],
+    toZigbee: [tzEffect, tzColorClearsEffect, tzSlotSave, tzSlotName, tzSlotGet, tzSlotGetName, tzSlotClear],
     onEvent,
     // Zigbee OTA. This is a definition PROPERTY, not a modern extend -- there is
     // no `m.ota()` in zigbee-herdsman-converters, and calling one makes Z2M
@@ -263,10 +494,15 @@ export default {
             .enum('effect', ea.ALL, Object.keys(EFFECTS))
             .withEndpoint('ring')
             .withDescription(
-                'Which built-in effect the accent ring runs. Setting a colour on the ' +
-                'ring exits the effect and shows that colour instead, which reads back ' +
-                'as `none`; selecting `none` does the same thing without changing the ' +
-                'colour. The downlight is a separate entity and has no effects.',
+                'Which effect the accent ring runs: a built-in, or one of the ten ' +
+                'custom slots (custom_1..custom_10) whose recipes the designer ' +
+                'pushes to the light. Selecting an empty custom slot is rejected by ' +
+                'the light -- it keeps running whatever it ran, and the dropdown ' +
+                'reads back the effect that is actually running. Setting a colour on ' +
+                'the ring exits the effect and shows that colour instead, which reads ' +
+                'back as `none`; selecting `none` does the same thing without ' +
+                'changing the colour. The downlight is a separate entity and has no ' +
+                'effects.',
             ),
     ],
 };
