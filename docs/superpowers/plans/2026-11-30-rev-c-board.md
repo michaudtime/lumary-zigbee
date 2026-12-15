@@ -186,13 +186,13 @@ Expected:
 **Files:**
 - Modify: `docs/rev-c-fixes.md`
 
-- [ ] **Step 1: Visual & bench verification on first Rev C unit**
+- [x] **Step 1: Visual & bench verification on first Rev C unit** -- 2026-12-15: flash fixed, J2 still flipped (see `docs/rev-c-fixes.md`)
 
 1. Before powering on, plug a stock unmodified Lumary harness into `J2` and confirm the black `+36V` wire lands on pad 1 (bottom pad, marked `1` on silkscreen) and pad 7 (top) is empty.
 2. Cold-boot from the L-SD8E1 driver (no USB) and verify whether the ~1 s downlight power-up flash is eliminated.
 3. Run standard bench checks (Z2M join, downlight CCT/dimming, ring color/effects, OTA).
 
-- [ ] **Step 2: Close out `docs/rev-c-fixes.md` and commit**
+- [x] **Step 2: Close out `docs/rev-c-fixes.md` and commit**
 
 ```bash
 git add docs/rev-c-fixes.md
