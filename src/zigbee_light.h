@@ -38,7 +38,6 @@ void zigbee_light_set_effect(uint8_t index);
 // Home Assistant / Z2M don't show stale values.
 void zigbee_light_report();
 
-// Deadline (millis) until which the fixture should render the Identify blink.
-// The render loop compares it with identify_active(); a value equal to or
-// behind now means "not identifying".
-uint32_t zigbee_light_identify_until();
+// True while the Identify blink overlay is active at `now` (millis).
+// Clears the stored deadline once it expires so it cannot wrap active later.
+bool zigbee_light_identify_active(uint32_t now);

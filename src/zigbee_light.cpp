@@ -14,9 +14,9 @@
 
 static FixtureState s_state;
 
-// Written on the Zigbee task, read on the Arduino render task. A single
-// aligned 32-bit word needs no mutex, but the volatile is load-bearing.
-static volatile uint32_t s_identify_until = 0;
+// Written on the Zigbee task, polled and cleared on the Arduino render task.
+// 0 means inactive (see identify.h).
+static std::atomic<uint32_t> s_identify_until{0};
 
 // OTA abort recovery -- see ota_watch.h and ota_snapshot.h.
 //
@@ -262,8 +262,7 @@ static void on_ring_change_hsv(bool state, uint8_t hue, uint8_t sat, uint8_t val
 // identify_active() false immediately, rather than scheduling a zero-length
 // blink that would leave the ring lit for one frame.
 static void on_identify(uint16_t time) {
-    const uint32_t now = millis();
-    s_identify_until = (time == 0) ? now : now + uint32_t(time) * 1000;
+    s_identify_until.store(identify_deadline(millis(), time), std::memory_order_release);
     log_i("Zigbee identify for %us", time);
 }
 
@@ -526,6 +525,6 @@ void zigbee_light_report() {
     s_ring.setLightLevel(s_state.ring.level);
 }
 
-uint32_t zigbee_light_identify_until() {
-    return s_identify_until;
+bool zigbee_light_identify_active(uint32_t now) {
+    return identify_poll(s_identify_until, now);
 }
