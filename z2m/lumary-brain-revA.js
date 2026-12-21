@@ -394,6 +394,7 @@ export default {
         // folded into the light's effect_list.
         m.identify(),
         m.deviceAddCustomCluster('lumary', {
+            name: 'lumary',
             ID: 0xfc00,
             attributes: {
                 effect: {ID: 0x0000, type: Zcl.DataType.UINT8},

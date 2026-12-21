@@ -454,6 +454,11 @@ await test('fz slot_name_report: an empty name with occupied true stays occupied
 // herdsman serializes/parses parameters in declaration order and the firmware
 // parses positionally (src/slot_command.h).
 
+await test('custom cluster definition sets name so herdsman matches fz converters', () => {
+    const {definition} = calls.find((c) => c.fn === 'deviceAddCustomCluster');
+    assert.equal(definition.name, 'lumary');
+});
+
 await test('the slot commands carry the firmware IDs from src/config.h', () => {
     const {definition} = calls.find((c) => c.fn === 'deviceAddCustomCluster');
     assert.equal(definition.commands.saveRecipe.ID, 0x01);

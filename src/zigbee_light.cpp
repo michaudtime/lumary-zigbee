@@ -295,7 +295,8 @@ static void send_slot_report(uint8_t cmd_id, const uint8_t* payload, uint16_t le
     cmd.dis_default_resp = 0;
     cmd.manuf_code       = ZB_MANUFACTURER_CODE;
     cmd.custom_cmd_id    = cmd_id;
-    cmd.data.type        = ESP_ZB_ZCL_ATTR_TYPE_OCTET_STRING;
+    // SET honors cmd.data.size verbatim; OCTET_STRING ignores size and reads payload[0] as length.
+    cmd.data.type        = ESP_ZB_ZCL_ATTR_TYPE_SET;
     cmd.data.size        = len;
     cmd.data.value       = (void*)payload;
     const esp_err_t err = esp_zb_zcl_custom_cluster_cmd_req(&cmd);
