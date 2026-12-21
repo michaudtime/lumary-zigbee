@@ -9,8 +9,8 @@
 // twice, and README.md says so.
 
 #define FW_VERSION_MAJOR  2
-#define FW_VERSION_MINOR  1
-#define FW_VERSION_PATCH  3
+#define FW_VERSION_MINOR  2
+#define FW_VERSION_PATCH  0
 #define FW_DATE_CODE      "20261221"   // ZCL DateCode, YYYYMMDD
 
 // The coordinator only offers images numbered above the running one.
