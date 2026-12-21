@@ -36,6 +36,37 @@ void test_active_across_the_millis_wrap(void) {
     TEST_ASSERT_FALSE(identify_active(0x00001000, until));  // after the wrap, past it
 }
 
+// Regression: a board that boots with until=0 and runs for > 24.855 days
+// (millis() >= 0x80000000) must NOT enter identify mode.
+void test_inactive_after_24_85_days_from_boot(void) {
+    TEST_ASSERT_FALSE(identify_active(0x80000000u, 0));
+    TEST_ASSERT_FALSE(identify_active(0xFFFFFFFFu, 0));
+}
+
+void test_deadline_cancel_returns_zero(void) {
+    TEST_ASSERT_EQUAL_UINT32(0u, identify_deadline(12345u, 0));
+}
+
+// A real deadline that wraps onto the 0 sentinel is nudged to 1.
+void test_deadline_nudges_zero_to_one(void) {
+    const uint32_t now   = 0xFFFFFC18u;   // now + 1000 == 0
+    const uint32_t until = identify_deadline(now, 1);
+    TEST_ASSERT_EQUAL_UINT32(1u, until);
+    TEST_ASSERT_TRUE(identify_active(now, until));
+    TEST_ASSERT_FALSE(identify_active(1u, until));
+}
+
+// Once an identify expires, polling clears the slot to 0 so it never
+// re-triggers 24.855 days later.
+void test_poll_clears_expired_deadline_before_wrap(void) {
+    std::atomic<uint32_t> slot{identify_deadline(1000u, 3)};
+    TEST_ASSERT_TRUE(identify_poll(slot, 2000u));
+    TEST_ASSERT_FALSE(identify_poll(slot, 4000u));
+    TEST_ASSERT_EQUAL_UINT32(0u, slot.load());
+    TEST_ASSERT_FALSE(identify_poll(slot, 4000u + 0x80000000u));
+    TEST_ASSERT_FALSE(identify_poll(slot, 0xFFFFFFFFu));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_active_before_the_deadline);
@@ -43,5 +74,9 @@ int main(int, char**) {
     RUN_TEST(test_inactive_exactly_on_the_deadline);
     RUN_TEST(test_cancel_reads_as_inactive);
     RUN_TEST(test_active_across_the_millis_wrap);
+    RUN_TEST(test_inactive_after_24_85_days_from_boot);
+    RUN_TEST(test_deadline_cancel_returns_zero);
+    RUN_TEST(test_deadline_nudges_zero_to_one);
+    RUN_TEST(test_poll_clears_expired_deadline_before_wrap);
     return UNITY_END();
 }

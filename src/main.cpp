@@ -143,7 +143,7 @@ void loop() {
 #if BENCH_DEMO_MODE
     const bool identifying = false;
 #else
-    const bool identifying = identify_active(now, zigbee_light_identify_until());
+    const bool identifying = zigbee_light_identify_active(now);
 #endif
 
     if (identifying) {
