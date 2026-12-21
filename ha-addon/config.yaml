@@ -1,0 +1,18 @@
+name: Lumary Ring Designer
+version: "0.1.0"
+slug: lumary_designer
+description: "Design and push custom accent-ring effects to Lumary Zigbee lights"
+arch:
+  - amd64
+  - aarch64
+ingress: true
+ingress_port: 8730
+panel_icon: mdi:led-strip-variant
+panel_title: Lumary Designer
+init: false
+services:
+  - "mqtt:need"
+options:
+  z2m_base_topic: "zigbee2mqtt"
+schema:
+  z2m_base_topic: str
