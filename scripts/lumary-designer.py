@@ -228,18 +228,28 @@ class LumaryBridge:
                 raise LightTimeoutError(f"the light did not answer within {self.timeout:.1f}s")
             return result
 
+    def _read_report(self, device: str, cmd_key: str, report_key: str, slot: int, attempts: int = 2) -> dict:
+        for attempt in range(attempts):
+            seq = self._seq.next()
+            try:
+                return self._request_report(
+                    device,
+                    [{cmd_key: {"slot": slot, "seq": seq}}],
+                    report_key,
+                    seq,
+                    slot,
+                )
+            except LightTimeoutError:
+                if attempt + 1 >= attempts:
+                    raise
+
     def get_slots(self, device: str) -> list[dict]:
         self._require_device(device)
         out = []
         for slot in range(SLOT_MIN, SLOT_MAX + 1):
-            seq = self._seq.next()
-            rep = self._request_report(
-                device,
-                [{"slot_get_name": {"slot": slot, "seq": seq}}],
-                "slot_name_report",
-                seq,
-                slot,
-            )
+            if slot > SLOT_MIN:
+                time.sleep(0.05)
+            rep = self._read_report(device, "slot_get_name", "slot_name_report", slot)
             out.append({
                 "slot": slot,
                 "occupied": bool(rep.get("occupied")),
@@ -249,14 +259,7 @@ class LumaryBridge:
 
     def get_slot(self, device: str, slot: int) -> dict:
         self._require_device(device)
-        seq = self._seq.next()
-        rep = self._request_report(
-            device,
-            [{"slot_get": {"slot": slot, "seq": seq}}],
-            "slot_report",
-            seq,
-            slot,
-        )
+        rep = self._read_report(device, "slot_get", "slot_report", slot)
         return {
             "slot": slot,
             "occupied": bool(rep.get("occupied")),

@@ -201,6 +201,33 @@ class TestHttpApi(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertEqual(data, {"slot": 2, "occupied": False, "name": ""})
 
+    def test_get_slots_retries_single_dropped_packet(self):
+        dropped = {"slot9": False}
+
+        def responder(device, payload):
+            req = payload.get("slot_get_name")
+            if not req:
+                return None
+            if req["slot"] == 9 and not dropped["slot9"]:
+                dropped["slot9"] = True
+                return None
+            return {
+                "slot_name_report": {
+                    "seq": req["seq"],
+                    "slot": req["slot"],
+                    "occupied": req["slot"] == 1,
+                    "name": "Night" if req["slot"] == 1 else "",
+                }
+            }
+
+        transport = FakeTransport(devices=[{"name": "Loft"}], responder=responder)
+        port = self._start_server(transport, timeout=0.05)
+        st, data = self._req(port, "GET", "/api/slots?device=Loft")
+        self.assertEqual(st, 200)
+        self.assertEqual(len(data), 10)
+        self.assertTrue(dropped["slot9"])
+        self.assertEqual(data[0], {"slot": 1, "occupied": True, "name": "Night"})
+
 
 if __name__ == "__main__":
     unittest.main()

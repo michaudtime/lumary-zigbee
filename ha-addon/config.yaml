@@ -1,5 +1,5 @@
 name: Lumary Ring Designer
-version: "0.1.0"
+version: "0.1.1"
 slug: lumary_designer
 description: "Design and push custom accent-ring effects to Lumary Zigbee lights"
 arch:
