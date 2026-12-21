@@ -4,11 +4,15 @@ A browser tool for designing accent-ring effects and pushing them to the
 fixture's ten custom slots.
 
 ```
-python scripts/serve-designer.py
+LUMARY_MQTT_HOST=<broker> LUMARY_MQTT_USER=<user> LUMARY_MQTT_PASS=<pass> \
+  python3 scripts/lumary-designer.py
 ```
 
-then open the URL it prints. It has to be served rather than opened from disk:
-the page is ES modules, and browsers refuse to load those over `file://`.
+then open `http://127.0.0.1:8730/`. It has to be served rather than opened from
+disk: the page is ES modules, and browsers refuse to load those over `file://`.
+In Home Assistant, install the local App in `ha-addon/` (deployed via
+`scripts/deploy-ha-addon.sh`) so Supervisor injects Mosquitto credentials and
+exposes the designer in the HA sidebar over Ingress.
 
 **Or build a standalone copy** — one `.html` you can open from disk or send to
 someone:
@@ -80,10 +84,11 @@ want to see what is actually on the wire.
 
 The standalone build lands in `build/`, which is not tracked.
 
-## Not built yet
+## Offline fallback
 
-Pushing to the light, reading back what is in its slots, and deleting a slot.
-The panel shows ten slots as `— not read —` rather than as empty, deliberately:
-"I cannot see the light" and "the light is empty" are different facts, and
-showing the second when the first is true is how someone overwrites an effect
-they wanted to keep. The local library and JSON export work now.
+When opened without `lumary-designer.py` (for example via the standalone build),
+the panel shows "Not connected" and ten slots as `— not read —` rather than as
+empty, deliberately: "I cannot see the light" and "the light is empty" are
+different facts, and showing the second when the first is true is how someone
+overwrites an effect they wanted to keep. The local library and JSON export
+always work offline.
