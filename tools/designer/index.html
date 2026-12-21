@@ -150,6 +150,16 @@
 
 <section class="slots">
   <h2>On the light</h2>
+  <div id="device-bar" hidden>
+    <div class="row" style="display:flex;gap:6px;align-items:center;">
+      <select id="device" aria-label="Lumary light"></select>
+      <button class="action ghost" id="refresh-slots" style="width:auto;margin:0;padding:6px 10px;" title="Refresh slots">↻</button>
+    </div>
+    <div class="row" style="display:flex;gap:6px;align-items:center;">
+      <select id="push-slot" aria-label="Target slot" style="width:auto;"></select>
+      <button class="action" id="push-btn" style="margin:0;padding:7px 10px;">Push to slot</button>
+    </div>
+  </div>
   <p class="sub" id="slotnote">
     Not connected. Slot contents load when the designer is served by
     <code>scripts/lumary-designer.py</code>.
@@ -452,21 +462,232 @@ for (const p of PRESETS) {
 // light is empty" are different facts, and showing the second when the first
 // is true is how someone overwrites an effect they wanted to keep.
 let slots = Array.from({length: SLOT_COUNT}, () => ({state: 'unknown'}));
+let currentDevice = '';
+let slotBusy = false;
+
+const deviceBar = document.getElementById('device-bar');
+const deviceSel = document.getElementById('device');
+const pushSlotSel = document.getElementById('push-slot');
+const pushBtn = document.getElementById('push-btn');
+const refreshBtn = document.getElementById('refresh-slots');
+const slotNoteEl = document.getElementById('slotnote');
+
+for (let i = 1; i <= SLOT_COUNT; i++) {
+    const opt = document.createElement('option');
+    opt.value = String(i);
+    opt.textContent = `custom_${i}`;
+    pushSlotSel.appendChild(opt);
+}
+
+function setSlotNote(msg) {
+    slotNoteEl.textContent = msg;
+}
+
+function setSlotBusy(busy) {
+    slotBusy = busy;
+    deviceSel.disabled = busy;
+    pushSlotSel.disabled = busy;
+    pushBtn.disabled = busy || !currentDevice;
+    refreshBtn.disabled = busy || !currentDevice;
+}
+
+function resetSlotsUnknown() {
+    slots = Array.from({length: SLOT_COUNT}, () => ({state: 'unknown'}));
+}
+
+function applySlotEntry(entry) {
+    const idx = Number(entry.slot) - 1;
+    if (idx < 0 || idx >= SLOT_COUNT) return;
+    slots[idx] = entry.occupied
+        ? {state: 'occupied', name: entry.name || ''}
+        : {state: 'empty'};
+}
+
+async function apiJson(path, opts) {
+    const resp = await fetch(path, opts);
+    let data = null;
+    try { data = await resp.json(); } catch {}
+    if (!resp.ok) {
+        throw new Error((data && data.error) || `HTTP ${resp.status}`);
+    }
+    return data;
+}
 
 function renderSlots() {
     const host = document.getElementById('slots');
     host.innerHTML = '';
     slots.forEach((s, i) => {
+        const slotNum = i + 1;
         const div = document.createElement('div');
         const empty = s.state === 'empty' || s.state === 'unknown';
         div.className = 'slot' + (empty ? ' empty' : '');
-        const label = s.state === 'unknown' ? '— not read —'
-                    : s.state === 'empty'   ? 'empty'
-                    : s.name;
-        div.innerHTML = `<span class="idx">custom_${i + 1}</span><br>${label}`;
+        const idxSpan = document.createElement('span');
+        idxSpan.className = 'idx';
+        idxSpan.textContent = `custom_${slotNum}`;
+        const nameDiv = document.createElement('div');
+        nameDiv.textContent = s.state === 'unknown' ? '— not read —'
+                            : s.state === 'empty'   ? 'empty'
+                            : (s.name || '(unnamed)');
+        div.append(idxSpan, nameDiv);
+        if (s.state === 'occupied' && currentDevice) {
+            const btns = document.createElement('div');
+            btns.className = 'btns';
+            const openBtn = document.createElement('button');
+            openBtn.textContent = 'Open';
+            openBtn.disabled = slotBusy;
+            openBtn.onclick = () => openSlot(slotNum);
+            const delBtn = document.createElement('button');
+            delBtn.textContent = 'Delete';
+            delBtn.disabled = slotBusy;
+            delBtn.onclick = () => deleteSlot(slotNum);
+            btns.append(openBtn, delBtn);
+            div.appendChild(btns);
+        }
         host.appendChild(div);
     });
 }
+
+async function loadDevices() {
+    try {
+        const devs = await apiJson('api/devices');
+        if (!Array.isArray(devs)) throw new Error('unexpected response');
+        deviceBar.hidden = false;
+        const prev = currentDevice;
+        deviceSel.innerHTML = '';
+        for (const d of devs) {
+            const opt = document.createElement('option');
+            opt.value = d.name;
+            opt.textContent = d.name;
+            deviceSel.appendChild(opt);
+        }
+        if (devs.length === 0) {
+            currentDevice = '';
+            resetSlotsUnknown();
+            setSlotBusy(false);
+            setSlotNote('Connected, but no LumaryBrainRevA lights found in Zigbee2MQTT.');
+            renderSlots();
+            return;
+        }
+        currentDevice = devs.some((d) => d.name === prev) ? prev : devs[0].name;
+        deviceSel.value = currentDevice;
+        await loadSlots();
+    } catch {
+        // Offline / standalone mode: leave Not connected note and unknown slots.
+        currentDevice = '';
+        resetSlotsUnknown();
+        renderSlots();
+    }
+}
+
+async function loadSlots() {
+    if (!currentDevice) return;
+    setSlotBusy(true);
+    setSlotNote(`Reading slots from ${currentDevice}…`);
+    renderSlots();
+    try {
+        const list = await apiJson(`api/slots?device=${encodeURIComponent(currentDevice)}`);
+        resetSlotsUnknown();
+        for (const entry of list) applySlotEntry(entry);
+        setSlotNote(`Connected to ${currentDevice}.`);
+    } catch (err) {
+        resetSlotsUnknown();
+        setSlotNote(err.message || 'Failed to read slots.');
+    } finally {
+        setSlotBusy(false);
+        renderSlots();
+    }
+}
+
+async function openSlot(slotNum) {
+    if (!currentDevice || slotBusy) return;
+    setSlotBusy(true);
+    setSlotNote(`Reading custom_${slotNum}…`);
+    renderSlots();
+    try {
+        const data = await apiJson(
+            `api/slot?device=${encodeURIComponent(currentDevice)}&slot=${slotNum}`
+        );
+        if (!data.occupied || !Array.isArray(data.recipe) || data.recipe.length !== 27) {
+            slots[slotNum - 1] = {state: 'empty'};
+            setSlotNote(`custom_${slotNum} is empty.`);
+            return;
+        }
+        recipe = decode(Uint8Array.from(data.recipe));
+        const nm = (slots[slotNum - 1].name || '').slice(0, NAME_MAX);
+        document.getElementById('name').value = nm;
+        document.getElementById('namelen').textContent = nm.length;
+        pushSlotSel.value = String(slotNum);
+        buildPanel();
+        setSlotNote(`Loaded custom_${slotNum} from ${currentDevice}.`);
+    } catch (err) {
+        setSlotNote(err.message || `Failed to read custom_${slotNum}.`);
+    } finally {
+        setSlotBusy(false);
+        renderSlots();
+    }
+}
+
+async function pushToSlot() {
+    if (!currentDevice || slotBusy) return;
+    const problem = validate(recipe);
+    if (problem) { setSlotNote(`Cannot push: ${problem}`); return; }
+    const name = document.getElementById('name').value.slice(0, NAME_MAX);
+    if (/[^\x20-\x7E]/.test(name)) {
+        setSlotNote('Slot name must be printable ASCII (max 12 chars).');
+        return;
+    }
+    const slotNum = Number(pushSlotSel.value);
+    const existing = slots[slotNum - 1];
+    if (existing && existing.state === 'occupied') {
+        const desc = existing.name ? ` "${existing.name}"` : '';
+        if (!confirm(`Overwrite custom_${slotNum}${desc} on ${currentDevice}?`)) return;
+    }
+    setSlotBusy(true);
+    setSlotNote(`Pushing to custom_${slotNum}…`);
+    renderSlots();
+    try {
+        const res = await apiJson(
+            `api/slot?device=${encodeURIComponent(currentDevice)}&slot=${slotNum}`,
+            {
+                method: 'PUT',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({name, recipe: Array.from(encode(recipe))}),
+            }
+        );
+        applySlotEntry(res);
+        setSlotNote(`Pushed to custom_${slotNum} on ${currentDevice}.`);
+    } catch (err) {
+        setSlotNote(err.message || `Failed to push custom_${slotNum}.`);
+    } finally {
+        setSlotBusy(false);
+        renderSlots();
+    }
+}
+
+async function deleteSlot(slotNum) {
+    if (!currentDevice || slotBusy) return;
+    if (!confirm(`Delete custom_${slotNum} on ${currentDevice}?`)) return;
+    setSlotBusy(true);
+    setSlotNote(`Clearing custom_${slotNum}…`);
+    renderSlots();
+    try {
+        const res = await apiJson(
+            `api/slot?device=${encodeURIComponent(currentDevice)}&slot=${slotNum}`,
+            {method: 'DELETE'}
+        );
+        applySlotEntry(res);
+        setSlotNote(`Cleared custom_${slotNum} on ${currentDevice}.`);
+    } catch (err) {
+        setSlotNote(err.message || `Failed to delete custom_${slotNum}.`);
+    } finally {
+        setSlotBusy(false);
+        renderSlots();
+    }
+}
+
+deviceSel.onchange = () => { currentDevice = deviceSel.value; loadSlots(); };
+refreshBtn.onclick = () => loadSlots();
+pushBtn.onclick = () => pushToSlot();
 
 // ── local library ─────────────────────────────────────────────────────────
 const LIB_KEY = 'lumary.designer.library';
@@ -577,6 +798,7 @@ nameInput.oninput = () => {
 // the thing that failed rather than taking the tool down with it.
 buildPanel();
 renderSlots();
+loadDevices();
 try {
     if (!storageWorks) noteStorageUnavailable();
     renderLibrary();
