@@ -371,7 +371,11 @@ const tzFor = (key) => def.toZigbee.find((c) => c.key.includes(key));
 
 const recordingEntity = () => {
     const sent = [];
-    return {sent, command: async (cluster, cmd, payload) => { sent.push({cluster, cmd, payload}); }};
+    return {
+        sent,
+        command: async (cluster, cmd, payload) => { sent.push({cluster, cmd, payload}); },
+        read: async (cluster, attrs) => { sent.push({cluster, read: attrs}); },
+    };
 };
 
 // Slot commands must address endpoint 2 -- the ring owns the custom cluster.
@@ -420,6 +424,8 @@ await test('slot_get passes seq through and maps the user slot to the wire', asy
         {cluster: 'lumary', cmd: 'getSlot', payload: {seq: 7, slot: 8}},
         {cluster: 'lumary', cmd: 'getSlotName', payload: {seq: 255, slot: 15}},
         {cluster: 'lumary', cmd: 'clearSlot', payload: {slot: 6}},
+        // Clearing the running slot changes the effect; the light cannot report it.
+        {cluster: 'lumary', read: ['effect']},
     ]);
     await assert.rejects(() => tzFor('slot_get').convertSet(undefined, 'slot_get', {slot: 1, seq: 300}, meta), /seq/);
 });

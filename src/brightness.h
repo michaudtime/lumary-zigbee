@@ -105,17 +105,6 @@ inline CRGB scale_brightness_gamma(CRGB c, uint8_t brightness) {
     return { scale_by_255(c.r, g), scale_by_255(c.g, g), scale_by_255(c.b, g) };
 }
 
-// Gamma-aware equivalent of color.h's warm_white(): mixes the same fixed
-// {255, 169, 87} ratio, but through scale_by_255 instead of scale8 so the
-// ring's low-end floor survives here too. fx_nightlight uses this instead of
-// warm_white(gamma8(...)) -- routing a gamma'd level through plain
-// warm_white() (which uses scale8) would reintroduce the >>8 bug on the one
-// effect that mixes warm white from the ring's RGB dice.
-inline CRGB warm_white_gamma(uint8_t brightness) {
-    const uint8_t g = gamma8(brightness);
-    return { scale_by_255(255, g), scale_by_255(169, g), scale_by_255(87, g) };
-}
-
 // 12-bit duties for the inner white string's two channels.
 struct WhiteMix {
     uint16_t ww;   // 2700 K
@@ -130,7 +119,6 @@ struct WhiteMix {
 //
 // Divides by 255 rather than using scale8's `>> 8`: the shift maps a full 255
 // mix to 254/255 of the total, so pure warm would never quite reach full duty.
-// Same off-by-one that scale_level() in light_state.h works around.
 //
 // Rounds (`+127` before the `/255`) rather than truncating both legs: at
 // small `total` (e.g. level 1, total == 2) truncation collapses a genuine

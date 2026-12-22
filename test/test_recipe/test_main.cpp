@@ -104,7 +104,7 @@ void test_fx_hash_is_pinned_to_known_values(void) {
 }
 
 // 255 must be an exact identity, or a recipe at full everything would come out
-// one count short -- the same off-by-one scale_level() works around.
+// one count short.
 void test_combine_is_exact_at_full_scale(void) {
     TEST_ASSERT_EQUAL_UINT8(255, recipe_combine(255, 255, 255, 255));
     TEST_ASSERT_EQUAL_UINT8(128, recipe_combine(128, 255, 255, 255));

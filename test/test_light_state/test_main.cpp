@@ -196,24 +196,6 @@ void test_ring_colour_mode_reports_no_effect(void) {
     TEST_ASSERT_EQUAL_UINT8(LIGHT_EFFECT_NONE, ring_effect_value(&r));
 }
 
-// ── the ring: scene cycling ───────────────────────────────────────────────
-
-void test_ring_next_scene_advances_and_wraps(void) {
-    RingState r;
-    ring_state_init(&r);
-    ring_set_scene(&r, 5, 6);
-    ring_next_scene(&r, 6);
-    TEST_ASSERT_EQUAL_UINT8(0, r.scene);
-}
-
-void test_ring_prev_scene_wraps_backwards(void) {
-    RingState r;
-    ring_state_init(&r);
-    ring_set_scene(&r, 0, 6);
-    ring_prev_scene(&r, 6);
-    TEST_ASSERT_EQUAL_UINT8(5, r.scene);
-}
-
 // ── the ring: resolve ─────────────────────────────────────────────────────
 
 // In colour mode the ring shows the held colour at the entity's level; the
@@ -278,8 +260,6 @@ int main(int, char**) {
     RUN_TEST(test_ring_clearing_the_scene_leaves_effect_mode);
     RUN_TEST(test_ring_scene_mode_reports_the_running_effect);
     RUN_TEST(test_ring_colour_mode_reports_no_effect);
-    RUN_TEST(test_ring_next_scene_advances_and_wraps);
-    RUN_TEST(test_ring_prev_scene_wraps_backwards);
     RUN_TEST(test_ring_colour_mode_resolves_to_the_held_colour);
     RUN_TEST(test_fixture_state_init_sets_both_halves);
     RUN_TEST(test_both_sources_can_be_on_at_once);

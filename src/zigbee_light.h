@@ -9,9 +9,6 @@
 // renders locally whether or not a network is ever joined.
 void zigbee_light_init();
 
-// True once joined to a network.
-bool zigbee_light_connected();
-
 // Call every loop(). Handles work that can only happen after joining, such as
 // the first OTA query.
 void zigbee_light_loop();
@@ -19,22 +16,6 @@ void zigbee_light_loop();
 // Live state, updated from Zigbee callbacks. One object, two independent
 // halves -- see FixtureState in light_state.h.
 const FixtureState* zigbee_light_state();
-
-// Selects one of the six built-in ring effects (indices 0..5) or a custom slot
-// (6..15, only when occupied) and persists it to NVS. Normally driven
-// from the coordinator sending LUMARY_CMD_SET_EFFECT on RING_ENDPOINT; exposed
-// for a future local button. Out-of-range and empty-custom indices are ignored,
-// not clamped.
-//
-// LIGHT_EFFECT_NONE stops the effect and holds the colour already on show,
-// which is what "none" in Home Assistant's effect dropdown sends. It is not
-// persisted -- a power cycle returns to the stored effect.
-//
-// Stepping (the switch's double-tap) deliberately lives in the hub automation,
-// which reads the current effect and writes (n +/- 1) mod EFFECT_COUNT. There is
-// no next/prev here because the Inovelli's multi-tap events go to the
-// coordinator rather than to a bound light, so a hub is in the loop regardless.
-void zigbee_light_set_effect(uint8_t index);
 
 // Mirrors the current state back to the coordinator after a local change, so
 // Home Assistant / Z2M don't show stale values.

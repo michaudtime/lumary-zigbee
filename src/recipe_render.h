@@ -187,9 +187,9 @@ inline uint8_t recipe_envelope(const EffectRecipe& r, uint32_t elapsed_ms) {
 // between a gradient and a gap.
 //
 // Deliberately local to the renderer rather than a change to scale_by_255()
-// itself. That function is also on the white string's path via
-// warm_white_gamma(), and changing the downlight's low end is a separate change
-// with its own bench check -- not a side effect of building an effect editor.
+// itself. That function is also on the solid-colour path via
+// scale_brightness_gamma(), and changing that low end is a separate change with
+// its own bench check -- not a side effect of building an effect editor.
 inline CRGB recipe_scale_gamma(CRGB c, uint8_t perceptual) {
     const uint8_t g = gamma8(perceptual);
     return {

@@ -31,20 +31,6 @@ inline CRGB hsv_to_rgb(uint8_t hue, uint8_t sat, uint8_t val) {
     }
 }
 
-// Approx. 2700K warm white mixed from RGB dice, for effects that want a soft
-// glow out of the colour ring (the inner string handles real white).
-inline CRGB warm_white(uint8_t level) {
-    return {scale8(255, level), scale8(169, level), scale8(87, level)};
-}
-
-inline CRGB scale_brightness(CRGB c, uint8_t brightness) {
-    return {
-        scale8(c.r, brightness),
-        scale8(c.g, brightness),
-        scale8(c.b, brightness)
-    };
-}
-
 inline CRGB blend(CRGB a, CRGB b, uint8_t amount) {
     return {
         uint8_t(a.r + (int(b.r - a.r) * amount >> 8)),

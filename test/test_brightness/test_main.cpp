@@ -73,15 +73,6 @@ void test_no_nonzero_brightness_darkens_the_ring(void) {
     }
 }
 
-// Same exposure on the path fx_nightlight uses to mix warm white from the
-// ring's RGB dice.
-void test_no_nonzero_brightness_darkens_warm_white(void) {
-    for (int b = 1; b < 256; b++) {
-        const CRGB out = warm_white_gamma((uint8_t)b);
-        TEST_ASSERT_GREATER_THAN_UINT8(0, out.r);
-    }
-}
-
 // ── the CW/WW split holds colour temperature ──────────────────────────────
 // Applying the curve per-leg instead of to the total would turn a 2.98:1 mix
 // into 10.83:1, so the fixture would drift warm as it dimmed.
@@ -147,7 +138,7 @@ void test_white_mix_is_never_fully_dark_when_on(void) {
 // Guards against someone "simplifying" this into per-channel gamma later.
 
 void test_scale_brightness_gamma_preserves_channel_ratios(void) {
-    const CRGB source = {255, 169, 87};        // the warm_white() mix
+    const CRGB source = {255, 169, 87};        // a warm white
     // Starts at b = 1 (not 16): b = 1..13 is exactly the band the Critical
     // review finding broke (kGamma8[b] == 1 collapsed to zero drive through
     // scale8's >>8). Starting past it would have hidden the regression.
@@ -178,7 +169,6 @@ int main(int, char**) {
     RUN_TEST(test_endpoints_are_exact);
     RUN_TEST(test_no_nonzero_brightness_goes_dark);
     RUN_TEST(test_no_nonzero_brightness_darkens_the_ring);
-    RUN_TEST(test_no_nonzero_brightness_darkens_warm_white);
     RUN_TEST(test_white_mix_conserves_the_total);
     RUN_TEST(test_white_mix_holds_the_ratio);
     RUN_TEST(test_white_mix_endpoints_are_pure);

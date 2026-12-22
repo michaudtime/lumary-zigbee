@@ -111,10 +111,10 @@ protected:
         }
     }
 
+    // Through the library's wrapper because it takes the Zigbee lock, which
+    // publishState() needs: it runs on the Arduino loop task.
     void setAttr(uint16_t cluster, uint16_t attr, void* value) {
-        esp_zb_zcl_set_attribute_val(_endpoint, cluster,
-                                     ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
-                                     attr, value, false);
+        setClusterAttribute(cluster, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, attr, value);
     }
 
     void reportAttr(uint16_t cluster, uint16_t attr) {
@@ -444,6 +444,12 @@ void zigbee_light_init() {
     fixture_state_init(&s_state);
     ring_sync_init(&s_ring_sync);
     s_state.ring.scene = scene_store_get_active();
+    // The stored slot may have been cleared since it was selected; boot into a
+    // built-in rather than report a slot that no longer exists.
+    EffectRecipe stored;
+    if (s_state.ring.scene >= EFFECT_COUNT && !slot_store_load(s_state.ring.scene, &stored)) {
+        s_state.ring.scene = EFFECT_WARM_GRADIENT;
+    }
 
     // After an OTA recovery restart, put the light back as it was -- see
     // ota_recover(). Only a software restart with a valid record qualifies; a
@@ -516,10 +522,6 @@ void zigbee_light_init() {
         return;
     }
     log_i("Zigbee started, waiting for network");
-}
-
-bool zigbee_light_connected() {
-    return Zigbee.connected();
 }
 
 void zigbee_light_loop() {
@@ -649,10 +651,6 @@ static void apply_effect(uint8_t index) {
     publish_effect_attr();
     zigbee_light_report();
     log_i("Effect %u selected", s_state.ring.scene);
-}
-
-void zigbee_light_set_effect(uint8_t index) {
-    apply_effect(index);
 }
 
 void zigbee_light_report() {

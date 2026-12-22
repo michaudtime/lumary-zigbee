@@ -94,13 +94,6 @@ void test_full_saturation_red_hue_is_red(void) {
     TEST_ASSERT_EQUAL_UINT8(0,   c.b);
 }
 
-void test_brightness_scaling_is_proportional(void) {
-    const CRGB c = scale_brightness({200, 100, 50}, 128);
-    TEST_ASSERT_EQUAL_UINT8(100, c.r);
-    TEST_ASSERT_EQUAL_UINT8(50,  c.g);
-    TEST_ASSERT_EQUAL_UINT8(25,  c.b);
-}
-
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_encoded_size_is_four_spi_bytes_per_colour_byte);
@@ -113,6 +106,5 @@ int main(int, char**) {
     RUN_TEST(test_encode_never_writes_past_a_short_buffer);
     RUN_TEST(test_zero_saturation_gives_neutral_white);
     RUN_TEST(test_full_saturation_red_hue_is_red);
-    RUN_TEST(test_brightness_scaling_is_proportional);
     return UNITY_END();
 }

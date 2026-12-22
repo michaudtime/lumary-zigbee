@@ -59,12 +59,6 @@ inline uint8_t mireds_to_cct(uint16_t mireds) {
                    / (CCT_MIRED_WARM - CCT_MIRED_COOL));
 }
 
-// Level 255 must leave a value untouched, which plain scale8 can't do (it maps
-// 255 -> 254), so scale by level+1 instead.
-inline uint8_t scale_level(uint8_t val, uint8_t level) {
-    return uint8_t((uint16_t(val) * (uint16_t(level) + 1)) >> 8);
-}
-
 // ══ Two-entity model (item 9) ═════════════════════════════════════════════
 // The fixture's two light sources become two Zigbee endpoints and two Home
 // Assistant entities, so they can run at once -- white downlight plus coloured
@@ -154,16 +148,6 @@ inline void ring_clear_scene(RingState* s) {
 
 inline uint8_t ring_effect_value(const RingState* s) {
     return s->mode == MODE_SCENE ? s->scene : LIGHT_EFFECT_NONE;
-}
-
-inline void ring_next_scene(RingState* s, uint8_t scene_count) {
-    if (scene_count == 0) return;
-    ring_set_scene(s, uint8_t((s->scene + 1) % scene_count), scene_count);
-}
-
-inline void ring_prev_scene(RingState* s, uint8_t scene_count) {
-    if (scene_count == 0) return;
-    ring_set_scene(s, uint8_t((s->scene + scene_count - 1) % scene_count), scene_count);
 }
 
 // What the MODE_COLOR branch of the render loop shows: the held colour at the

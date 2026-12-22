@@ -237,7 +237,11 @@ const tzSlotClear = {
     key: ['slot_clear'],
     convertSet: async (entity, key, value, meta) => {
         const slot = checkSlot(value?.slot);
-        await ringEndpoint(meta).command('lumary', 'clearSlot', {slot}, {});
+        const ring = ringEndpoint(meta);
+        await ring.command('lumary', 'clearSlot', {slot}, {});
+        // Clearing the running slot makes the light fall back to a built-in, and
+        // it cannot report that itself.
+        await ring.read('lumary', ['effect']);
     },
 };
 

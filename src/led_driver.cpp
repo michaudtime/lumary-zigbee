@@ -64,10 +64,3 @@ void led_driver_set_ww(uint16_t duty) {
     ledc_set_duty(LEDC_LOW_SPEED_MODE, PWM_CHANNEL_WW, duty > PWM_DUTY_MAX ? PWM_DUTY_MAX : duty);
     ledc_update_duty(LEDC_LOW_SPEED_MODE, PWM_CHANNEL_WW);
 }
-
-void led_driver_off() {
-    static const CRGB black[RING_NUM_LEDS] = {};
-    led_driver_show(black, RING_NUM_LEDS);
-    led_driver_set_cw(0);
-    led_driver_set_ww(0);
-}
