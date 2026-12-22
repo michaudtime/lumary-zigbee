@@ -201,6 +201,38 @@ class TestHttpApi(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertEqual(data, {"slot": 2, "occupied": False, "name": ""})
 
+    def _lossy_light(self, lost_key):
+        """A light holding an old effect in slot 2 that never receives `lost_key`."""
+        slot = {"occupied": True, "name": "Old", "recipe": [1] * 27}
+
+        def responder(device, payload):
+            if lost_key in payload:
+                return None
+            if "slot_save" in payload:
+                slot["recipe"] = payload["slot_save"]["recipe"]
+            if "slot_name" in payload:
+                slot["name"] = payload["slot_name"]["name"]
+            for cmd, report in (("slot_get_name", "slot_name_report"), ("slot_get", "slot_report")):
+                if cmd in payload:
+                    return {report: {**payload[cmd], **slot}}
+            return None
+
+        return self._start_server(FakeTransport(devices=[{"name": "Loft"}], responder=responder), timeout=0.5)
+
+    def test_push_is_an_error_when_the_light_missed_a_write(self):
+        for lost in ("slot_save", "slot_name"):
+            with self.subTest(lost=lost):
+                port = self._lossy_light(lost)
+                st, data = self._req(port, "PUT", "/api/slot?device=Loft&slot=2", {"name": "New", "recipe": [9] * 27})
+                self.assertEqual(st, 502)
+                self.assertIn("did not save", data["error"])
+
+    def test_delete_is_an_error_when_the_slot_is_still_occupied(self):
+        port = self._lossy_light("slot_clear")
+        st, data = self._req(port, "DELETE", "/api/slot?device=Loft&slot=2")
+        self.assertEqual(st, 502)
+        self.assertIn("did not delete", data["error"])
+
     def test_get_slots_retries_single_dropped_packet(self):
         dropped = {"slot9": False}
 

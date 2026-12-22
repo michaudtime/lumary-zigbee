@@ -31,6 +31,10 @@ class LightTimeoutError(Exception):
     pass
 
 
+class WriteNotAppliedError(Exception):
+    pass
+
+
 def validate_push(body: dict) -> tuple[str, list[int]]:
     if not isinstance(body, dict):
         raise ValueError("request body must be a JSON object")
@@ -281,6 +285,10 @@ class LumaryBridge:
             seq,
             slot,
         )
+        # The name report says nothing about the recipe: a lost save would leave
+        # the old effect in place under the new name.
+        if rep.get("name") != name or self.get_slot(device, slot)["recipe"] != recipe:
+            raise WriteNotAppliedError(f"the light did not save custom_{slot} correctly; push it again")
         return {
             "slot": slot,
             "occupied": bool(rep.get("occupied")),
@@ -300,6 +308,8 @@ class LumaryBridge:
             seq,
             slot,
         )
+        if rep.get("occupied"):
+            raise WriteNotAppliedError(f"the light did not delete custom_{slot}; try again")
         return {
             "slot": slot,
             "occupied": bool(rep.get("occupied")),
@@ -359,7 +369,7 @@ def make_server(host: str, port: int, bridge: LumaryBridge, static_dir: pathlib.
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             except DeviceNotFoundError as exc:
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
-            except BrokerError as exc:
+            except (BrokerError, WriteNotAppliedError) as exc:
                 self._send_json(HTTPStatus.BAD_GATEWAY, {"error": str(exc)})
             except LightTimeoutError as exc:
                 self._send_json(HTTPStatus.GATEWAY_TIMEOUT, {"error": str(exc)})

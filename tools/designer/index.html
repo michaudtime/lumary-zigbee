@@ -742,7 +742,7 @@ function renderLibrary() {
     for (const [i, entry] of loadLib().entries()) {
         const div = document.createElement('div');
         div.className = 'slot';
-        div.innerHTML = `${entry.name}`;
+        div.textContent = entry.name;
         const btns = document.createElement('div');
         btns.className = 'btns';
         const load = document.createElement('button');
