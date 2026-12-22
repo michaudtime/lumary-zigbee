@@ -162,19 +162,17 @@ single renderer interprets, so new effects need no new firmware. See `src/effect
 
 **The designer** (`tools/designer/`) is a browser tool for building them:
 
-```
-python scripts/serve-designer.py
-```
+It runs as the **Lumary Ring Designer** Home Assistant app (`ha-addon/`, deployed with
+`scripts/deploy-ha-addon.sh`), served by `scripts/lumary-designer.py`.
 
 It simulates the ring using a JavaScript port of the firmware's own renderer, pinned to it by
 golden vectors so the preview cannot drift from what the fixture does. Seventeen presets to start
 from, and a readout that tells you honestly when an effect is losing pixels off the bottom of the
 8-bit range.
 
-> **Not finished:** pushing a designed effect to the light, listing what is already in its ten
-> slots, and deleting one are not built yet. The designer saves to a local library and exports
-> JSON today. Scene *storage* exists — 16 NVS slots, ten of them free — and `scene_store_save()`
-> still has no caller outside first-boot seeding.
+From firmware 2.2.0 the designer can also push effects to a light's ten custom slots, open them and
+delete them. Home Assistant lists the slots as `custom_1` … `custom_10`. They have their own NVS
+namespace, so firmware updates never erase them.
 
 ## OTA Updates
 
