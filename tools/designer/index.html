@@ -552,8 +552,7 @@ async function loadDevices() {
         const devs = await apiJson('api/devices');
         if (!Array.isArray(devs)) throw new Error('unexpected response');
         deviceBar.hidden = false;
-        const prev = currentDevice;
-        deviceSel.innerHTML = '';
+        deviceSel.innerHTML = '<option value="">None</option>';
         for (const d of devs) {
             const opt = document.createElement('option');
             opt.value = d.name;
@@ -568,8 +567,8 @@ async function loadDevices() {
             renderSlots();
             return;
         }
-        currentDevice = devs.some((d) => d.name === prev) ? prev : devs[0].name;
-        deviceSel.value = currentDevice;
+        // No light is read until one is picked: a slow or older light would lock
+        // the slot controls as soon as the page opened.
         await loadSlots();
     } catch {
         // Offline / standalone mode: leave Not connected note and unknown slots.
@@ -580,7 +579,13 @@ async function loadDevices() {
 }
 
 async function loadSlots() {
-    if (!currentDevice) return;
+    if (!currentDevice) {
+        resetSlotsUnknown();
+        setSlotBusy(false);
+        setSlotNote('Pick a light to see its slots.');
+        renderSlots();
+        return;
+    }
     setSlotBusy(true);
     setSlotNote(`Reading slots from ${currentDevice}…`);
     renderSlots();
